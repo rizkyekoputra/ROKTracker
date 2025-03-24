@@ -1,3 +1,4 @@
+import logging
 import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
@@ -11,6 +12,10 @@ from statsmodels.tsa.holtwinters import ExponentialSmoothing
 from sklearn.preprocessing import StandardScaler
 from sklearn.covariance import EllipticEnvelope
 from .database import HistoricalDatabase
+from .file_manager import load_config
+
+# Configure logger
+logger = logging.getLogger(__name__)
 
 class KingdomAnalytics:
     def __init__(self, db: HistoricalDatabase):
@@ -538,3 +543,150 @@ class KingdomAnalytics:
         fig.autofmt_xdate()
         fig.tight_layout()
         return FigureCanvasQTAgg(fig)
+
+    def calculate_activity_scores(self, days=7):
+        """Calculate activity scores for governors based on recent activity"""
+        scores = []
+        
+        # Get all governors
+        governors = self.db.get_all_governors()
+        
+        for gov in governors:
+            history = self.db.get_governor_history(gov['governor_id'], days)
+            if len(history) < 2:
+                continue
+                
+            # Calculate individual scores
+            kp_score = self._calculate_kp_score(history)
+            resource_score = self._calculate_resource_score(history)
+            help_score = self._calculate_help_score(history)
+            power_score = self._calculate_power_score(history)
+            
+            # Calculate total score (weighted average)
+            total_score = (
+                kp_score * 0.1 +
+                resource_score * 0.3 +
+                help_score * 0.3 +
+                power_score * 0.3
+            )
+            
+            scores.append({
+                'governor_id': gov['governor_id'],
+                'name': gov['name'],
+                'total_score': round(total_score, 2),
+                'kp_score': round(kp_score, 2),
+                'resource_score': round(resource_score, 2),
+                'help_score': round(help_score, 2),
+                'power_score': round(power_score, 2),
+                'last_updated': datetime.now().isoformat()
+            })
+        
+        return sorted(scores, key=lambda x: x['total_score'], reverse=True)
+
+    def _calculate_kp_score(self, history):
+        """Score based on kill points growth rate"""
+        if len(history) < 2:
+            return 0
+        
+        daily_changes = []
+        for i in range(1, len(history)):
+            change = history.iloc[i]['killpoints'] - history.iloc[i-1]['killpoints']
+            daily_changes.append(change)
+        
+        avg_daily_change = np.mean(daily_changes) if daily_changes else 0
+        return min(100, max(0, avg_daily_change / 100000))  # Scale score to 0-100
+
+    def _calculate_resource_score(self, history):
+        """Score based on resource gathering activity"""
+        if len(history) < 2:
+            return 0
+        
+        daily_changes = []
+        for i in range(1, len(history)):
+            change = history.iloc[i]['resources_gathered'] - history.iloc[i-1]['resources_gathered']
+            daily_changes.append(change)
+        
+        avg_daily_change = np.mean(daily_changes) if daily_changes else 0
+        return min(100, max(0, avg_daily_change / 1000000))  # Scale score to 0-100
+
+    def _calculate_help_score(self, history):
+        """Score based on help count changes"""
+        if len(history) < 2:
+            return 0
+        
+        daily_changes = []
+        for i in range(1, len(history)):
+            change = history.iloc[i]['helps'] - history.iloc[i-1]['helps']
+            daily_changes.append(change)
+        
+        avg_daily_change = np.mean(daily_changes) if daily_changes else 0
+        return min(100, max(0, avg_daily_change / 100))  # Scale score to 0-100
+
+    def _calculate_power_score(self, history):
+        """Score based on power growth rate"""
+        if len(history) < 2:
+            return 0
+        
+        daily_changes = []
+        for i in range(1, len(history)):
+            change = history.iloc[i]['power'] - history.iloc[i-1]['power']
+            daily_changes.append(change)
+        
+        avg_daily_change = np.mean(daily_changes) if daily_changes else 0
+        return min(100, max(0, avg_daily_change / 100000))  # Scale score to 0-100
+
+    def get_activity_scores(self, days: int = 30) -> pd.DataFrame:
+        """
+        Calculate activity scores for governors based on multiple metrics using configured weights
+        """
+        try:
+            # Get the current config for weights
+            config = load_config()
+            weights = config.scan.activity_weights
+            
+            # Get historical data for the specified timeframe
+            end_date = datetime.now()
+            start_date = end_date - timedelta(days=days)
+            
+            # Get governor data snapshots
+            governor_data = self.db.get_governor_history(start_date, end_date)
+            
+            if governor_data.empty:
+                return pd.DataFrame()
+
+            # Calculate metrics
+            activity_scores = pd.DataFrame()
+            activity_scores['governor_id'] = governor_data['governor_id'].unique()
+            
+            # Calculate power growth score
+            power_changes = governor_data.groupby('governor_id')['power'].pct_change()
+            activity_scores['power_score'] = power_changes.fillna(0).clip(0, 1)
+            
+            # Calculate killpoints score
+            kp_changes = governor_data.groupby('governor_id')['killpoints'].pct_change()
+            activity_scores['kp_score'] = kp_changes.fillna(0).clip(0, 1)
+            
+            # Calculate help score (normalized)
+            help_stats = governor_data.groupby('governor_id')['helps'].agg(['mean', 'max'])
+            activity_scores['help_score'] = help_stats['mean'] / help_stats['max'].max()
+            
+            # Calculate resources score (normalized) - Changed to match other metrics' normalization
+            rss_stats = governor_data.groupby('governor_id')['resources_gathered'].agg(['mean', 'max'])
+            activity_scores['rss_score'] = rss_stats['mean'] / rss_stats['max'].max()
+            
+            # Calculate overall activity score using configured weights
+            activity_scores['activity_score'] = (
+                activity_scores['power_score'] * weights.power_score +
+                activity_scores['kp_score'] * weights.kp_score +
+                activity_scores['help_score'] * weights.help_score +
+                activity_scores['rss_score'] * weights.rss_score
+            )
+            
+            # Normalize final score to 0-100 range
+            activity_scores['activity_score'] = activity_scores['activity_score'] * 100
+            
+            return activity_scores
+            
+        except Exception as e:
+            logger.error(f"Error calculating activity scores: {str(e)}")
+            return pd.DataFrame()

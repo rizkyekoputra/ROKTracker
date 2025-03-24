@@ -668,16 +668,16 @@ class App(QMainWindow):
             self.start_scan_button.setEnabled(True)
 
     def governor_callback(self, gov_data: List[GovernorData], extra_data: AdditionalData):
-        batch_data: Dict[str, str | int] = {}
+        batch_data = {}  # type: Dict[str, str | int]
         for index, gov in enumerate(gov_data):
-            batch_data.update({f"name-{index}": gov.name})
-            batch_data.update({f"score-{index}": to_int_or(gov.score, "Unknown")})
+            # Add each governor's data as separate items
+            batch_data[f"name-{index}"] = gov.name
+            batch_data[f"score-{index}"] = to_int_or(gov.score, "Unknown")
 
-        batch_data.update({
-            "govs": f"{extra_data.current_page * extra_data.govs_per_page} to {(extra_data.current_page + 1) * extra_data.govs_per_page} of {extra_data.target_governor}",
-            "time": extra_data.current_time,
-            "eta": extra_data.eta(),
-        })
+        # Add additional batch data as separate items
+        batch_data["govs"] = f"{extra_data.current_page * extra_data.govs_per_page} to {(extra_data.current_page + 1) * extra_data.govs_per_page} of {extra_data.target_governor}"
+        batch_data["time"] = str(extra_data.current_time)
+        batch_data["eta"] = str(extra_data.eta())
 
         self.last_batch_frame.set(batch_data)
         total_pages = extra_data.target_governor // extra_data.govs_per_page

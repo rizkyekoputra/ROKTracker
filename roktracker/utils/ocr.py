@@ -1,6 +1,7 @@
 import cv2
 import re
 import tesserocr
+import numpy as np
 
 from PIL import Image
 from cv2.typing import MatLike
@@ -43,6 +44,58 @@ def preprocessImage(
     (thresh, im_bw) = cv2.threshold(im_gray, threshold, 255, cv2.THRESH_BINARY)
     im_bw = cropToTextWithBorder(im_bw, border_size)
     return im_bw
+
+
+def preprocess_ch_image(image: MatLike, scale: float = 8.0, threshold: int = 150, padding: int = 20) -> MatLike:
+    """Special preprocessing for city hall level OCR"""
+    # Scale up image for better OCR
+    width = int(image.shape[1] * scale)
+    height = int(image.shape[0] * scale)
+    scaled = cv2.resize(image, (width, height), interpolation=cv2.INTER_CUBIC)
+    
+    # Convert to grayscale if needed
+    if len(scaled.shape) == 3:
+        scaled = cv2.cvtColor(scaled, cv2.COLOR_BGR2GRAY)
+    
+    # Enhance contrast
+    scaled = cv2.equalizeHist(scaled)
+    
+    # Apply bilateral filter to reduce noise while preserving edges
+    scaled = cv2.bilateralFilter(scaled, 9, 75, 75)
+    
+    # Sharpen the image to enhance digit edges
+    kernel = np.array([[-1,-1,-1], [-1,9,-1], [-1,-1,-1]])
+    scaled = cv2.filter2D(scaled, -1, kernel)
+    
+    # Invert colors for better contrast on light backgrounds
+    scaled = cv2.bitwise_not(scaled)
+    
+    # Apply adaptive thresholding with optimized parameters for numbers
+    scaled = cv2.adaptiveThreshold(
+        scaled,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        21,  # Increased block size for better digit separation
+        4    # Adjusted constant for clearer thresholding
+    )
+    
+    # Add padding for better separation
+    if padding > 0:
+        scaled = cv2.copyMakeBorder(
+            scaled,
+            padding,
+            padding,
+            padding * 2,  # Extra horizontal padding
+            padding * 2,
+            cv2.BORDER_CONSTANT,
+            value=[255]
+        )
+    
+    # Additional denoising with stronger parameters
+    scaled = cv2.fastNlMeansDenoising(scaled, None, 10, 7, 21)
+    
+    return scaled
 
 
 def ocr_number(api, image: MatLike):

@@ -740,10 +740,16 @@ class App(QMainWindow):
             batch_data.update({f"name-{index}": gov.name})
             batch_data.update({f"score-{index}": to_int_or(gov.score, "Unknown")})
 
+        # Convert data to proper types before updating
+        current_govs = str(extra_data.current_page * extra_data.govs_per_page)
+        next_govs = str((extra_data.current_page + 1) * extra_data.govs_per_page)
+        total_govs = str(extra_data.target_governor)
+        
+        # Update status with properly typed values
         batch_data.update({
-            "govs": f"{extra_data.current_page * extra_data.govs_per_page} to {(extra_data.current_page + 1) * extra_data.govs_per_page} of {extra_data.target_governor}",
-            "time": extra_data.current_time,
-            "eta": extra_data.eta(),
+            "govs": f"{current_govs} to {next_govs} of {total_govs}",
+            "time": str(extra_data.current_time),
+            "eta": str(extra_data.eta()),
         })
 
         # Use signal to update UI safely from thread

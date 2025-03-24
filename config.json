@@ -1,7 +1,7 @@
 {
   "scan": {
     "kingdom_name": "",
-    "people_to_scan": "",
+    "people_to_scan": 300,
     "resume": false,
     "advanced_scroll": true,
     "track_inactives": false,
@@ -12,24 +12,30 @@
     "check_cityhall": false,
     "min_ch_level": 25,
     "timings": {
-      "gov_open": 2,
+      "gov_open": 2.0,
       "copy_wait": 0.2,
-      "kills_open": 1,
-      "info_open": 1,
+      "kills_open": 1.0,
+      "info_open": 1.0,
       "info_close": 0.5,
-      "gov_close": 1,
+      "gov_close": 1.0,
       "max_random": 0.5
     },
     "formats": {
       "xlsx": true,
       "csv": false,
       "jsonl": false
+    },
+    "activity_weights": {
+      "power_score": 0.25,
+      "kp_score": 0.1,
+      "help_score": 0.5,
+      "rss_score": 0.15
     }
   },
   "general": {
     "emulator": "bluestacks",
     "bluestacks": {
-      "name": "RoK Tracker",
+      "name": "Rok Tracker",
       "config": "C:\\ProgramData\\BlueStacks_nxt\\bluestacks.conf"
     },
     "adb_port": 5555

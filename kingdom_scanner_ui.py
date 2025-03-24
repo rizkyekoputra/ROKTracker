@@ -39,12 +39,13 @@ from PyQt6.QtWidgets import (
     QComboBox, QGroupBox, QSpacerItem, QSizePolicy,
     QSystemTrayIcon, QListWidget, QSpinBox
 )
+from PyQt6.QtGui import QIcon, QIntValidator
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QDateTime, QTime, QTimer, QSize
-from PyQt6.QtGui import QIcon
 import json
-from roktracker.kingdom.additional_data import AdditionalData
-from roktracker.kingdom.governor_data import GovernorData
+from roktracker.kingdom.types.additional_data import AdditionalData
+from roktracker.kingdom.types.governor_data import GovernorData
 from roktracker.kingdom.scanner import KingdomScanner
+from roktracker.utils.types.scan_preset import ScanOptions, ScanItems
 from roktracker.utils.adb import get_bluestacks_port
 from roktracker.utils.exception_handling import GuiExceptionHandler
 from roktracker.utils.validator import validate_installation, sanitize_scanname
@@ -246,14 +247,11 @@ class ScheduleFrame(QFrame):
                 self.countdown_timer.stop()
                 self.countdown_label.hide()
                 self.cancel_button.hide()
-                # Get the parent window to start the scan
-                parent = self
-                while parent.parent():
-                    parent = parent.parent()
-                    if isinstance(parent, App):
-                        # Use Thread to start the scan to avoid UI freezing
-                        Thread(target=parent.launch_scanner).start()
-                        break
+                # Get the parent window using QWidget.window() instead of traversing parents
+                main_window = self.window()
+                if main_window and isinstance(main_window, App):
+                    # Use Thread to start the scan to avoid UI freezing
+                    Thread(target=main_window.launch_scanner).start()
                 self.schedule_switch.setChecked(False)
                 return
                 
@@ -373,21 +371,31 @@ class BasicOptionsFrame(QFrame):
         self.power_threshold_text.setText(str(config["scan"]["power_threshold"]))
         options_layout.addWidget(self.power_threshold_text, row, 1)
 
-        # Add City Hall check option after other scan options
-        self.check_ch_switch = QCheckBox("Check City Hall Level")
-        if config["scan"].get("check_cityhall", False):
+        # Add city hall check options after other scan options
+        row += 1
+        self.check_ch_switch = QCheckBox("Check city hall levels")
+        if config["scan"]["check_cityhall"]:
             self.check_ch_switch.setChecked(True)
-        options_layout.addWidget(self.check_ch_switch, row + 1, 0)
-
-        self.ch_level_label = QLabel("Minimum CH Level:")
-        options_layout.addWidget(self.ch_level_label, row + 1, 1)
+        options_layout.addWidget(self.check_ch_switch, row, 0)
+        
+        ch_level_layout = QHBoxLayout()
+        ch_level_label = QLabel("Min city hall level:")
+        ch_level_layout.addWidget(ch_level_label)
+        
         self.ch_level_text = QLineEdit()
-        self.ch_level_text.setText(str(config["scan"].get("min_ch_level", 25)))
-        self.ch_level_text.setEnabled(self.check_ch_switch.isChecked())
-        options_layout.addWidget(self.ch_level_text, row + 1, 2)
-
-        # Connect checkbox to enable/disable CH level input
-        self.check_ch_switch.stateChanged.connect(self.toggle_ch_level)
+        self.ch_level_text.setValidator(QIntValidator(1, 25))
+        self.ch_level_text.setText(str(config["scan"]["min_ch_level"]))
+        self.ch_level_text.setEnabled(config["scan"]["check_cityhall"])
+        ch_level_layout.addWidget(self.ch_level_text)
+        
+        ch_level_widget = QWidget()
+        ch_level_widget.setLayout(ch_level_layout)
+        options_layout.addWidget(ch_level_widget, row, 1)
+        
+        # Connect the checkbox to enable/disable CH level input
+        self.check_ch_switch.stateChanged.connect(
+            lambda state: self.ch_level_text.setEnabled(state == Qt.CheckState.Checked.value)
+        )
 
         main_layout.addWidget(options_group)
 
@@ -687,8 +695,13 @@ class LastGovernorInfo(QFrame):
             if key in self.variables:
                 if isinstance(value, int):
                     self.variables[key].setText(f"{value:,}")
-                elif key == "City Hall" and str(value).isdigit():
-                    self.variables[key].setText(f"CH {value}")
+                elif key == "City Hall":
+                    if value is None or value == "Unknown":
+                        self.variables[key].setText("Not Checked")
+                    elif str(value).isdigit():
+                        self.variables[key].setText(f"CH {value}")
+                    else:
+                        self.variables[key].setText(str(value))
                 else:
                     self.variables[key].setText(str(value))
             else:
@@ -1312,6 +1325,25 @@ class AnalyticsTab(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to export governor report:\n{str(e)}")
 
+def checkbox_options_to_scan_options(options: dict) -> ScanOptions:
+    return ScanOptions(
+        id="ID" in options and options["ID"],
+        name="Name" in options and options["Name"],
+        power="Power" in options and options["Power"],
+        killpoints="Killpoints" in options and options["Killpoints"],
+        alliance="Alliance" in options and options["Alliance"],
+        t1_kills="T1 Kills" in options and options["T1 Kills"],
+        t2_kills="T2 Kills" in options and options["T2 Kills"],
+        t3_kills="T3 Kills" in options and options["T3 Kills"],
+        t4_kills="T4 Kills" in options and options["T4 Kills"],
+        t5_kills="T5 Kills" in options and options["T5 Kills"],
+        ranged="Ranged" in options and options["Ranged"],
+        deaths="Deads" in options and options["Deads"],
+        assistance="Rss Assistance" in options and options["Rss Assistance"],
+        gathered="Rss Gathered" in options and options["Rss Gathered"],
+        helps="Helps" in options and options["Helps"]
+    )
+
 class App(QMainWindow):
     # Add signals for thread-safe UI updates
     update_ui_signal = pyqtSignal(dict)
@@ -1424,7 +1456,7 @@ class App(QMainWindow):
                 {"name": "Name", "col": 0},
                 {"name": "Power", "col": 0},
                 {"name": "Killpoints", "col": 0},
-                {"name": "City Hall", "col": 0},  # Add City Hall level display
+                {"name": "City Hall", "col": 0},
                 {"name": "T1 Kills", "col": 0},
                 {"name": "T2 Kills", "col": 0},
                 {"name": "T3 Kills", "col": 0},
@@ -1501,7 +1533,7 @@ class App(QMainWindow):
 
         # Create scanner and objects in the thread where they'll be used
         self.start_scan_button.setEnabled(False)
-        scan_options = self.scan_options_frame.get()
+        scan_options = checkbox_options_to_scan_options(self.scan_options_frame.get())
         basic_options = self.options_frame.get_options()
 
         # Add debug logging
@@ -1656,46 +1688,31 @@ class App(QMainWindow):
         self.end_scan_button.setText("Abort after next governor")
 
     def governor_callback(self, gov_data: GovernorData, extra_data: AdditionalData):
-        skipped_text = f"{extra_data.skipped_governors} skips"
-        if extra_data.skipped_governors == 1:
-            skipped_text = f"{extra_data.skipped_governors} skip"
-
-        # Emit signal instead of directly updating UI
-        self.update_ui_signal.emit({
-            "governor_data": {
-                "ID": gov_data.id,
-                "Name": gov_data.name,
-                "Power": to_int_or(gov_data.power, "Unknown"),
-                "Killpoints": to_int_or(gov_data.killpoints, "Unknown"),
-                "Dead": to_int_or(gov_data.dead, "Unknown"),
-                "City Hall": to_int_or(gov_data.city_hall, "Unknown"),
-                "T1 Kills": to_int_or(gov_data.t1_kills, "Unknown"),
-                "T2 Kills": to_int_or(gov_data.t2_kills, "Unknown"),
-                "T3 Kills": to_int_or(gov_data.t3_kills, "Unknown"),
-                "T4 Kills": to_int_or(gov_data.t4_kills, "Unknown"),
-                "T5 Kills": to_int_or(gov_data.t5_kills, "Unknown"),
-                "T4+5 Kills": to_int_or(gov_data.t45_kills(), "Unknown"),
-                "Total Kills": to_int_or(gov_data.total_kills(), "Unknown"),
-                "Ranged": to_int_or(gov_data.ranged_points, "Unknown"),
-                "Rss Assistance": to_int_or(gov_data.rss_assistance, "Unknown"),
-                "Rss Gathered": to_int_or(gov_data.rss_gathered, "Unknown"),
-                "Helps": to_int_or(gov_data.helps, "Unknown"),
-                "Alliance": gov_data.alliance,
-            },
-            "extra_data": {
-                "govs": f"{extra_data.current_governor} of {extra_data.target_governor}",
-                "skipped": skipped_text,
-                "time": extra_data.current_time,
-                "eta": extra_data.eta(),
-            },
-            "progress": {
-                "current": extra_data.current_governor,
-                "total": extra_data.target_governor
-            }
-        })
-
-        # Add saving to database
-        self.db.save_scan_data(self.kingdom_scanner.run_id, gov_data.name, [gov_data])
+        try:
+            config = load_config()
+            self.db.save_scan_data(self.kingdom_scanner.run_id, config.scan.kingdom_name, [gov_data])
+            
+            self.last_gov_frame.set({
+                "name": gov_data.name,
+                "id": gov_data.id,
+                "power": gov_data.power,
+                "killpoints": gov_data.killpoints,
+                "alliance": gov_data.alliance,
+                "status": {
+                    "power_ok": extra_data.power_ok,
+                    "kills_ok": extra_data.kills_ok,
+                    "reconstruction_success": extra_data.reconstruction_success,
+                    "time": extra_data.current_time,
+                    "eta": extra_data.eta(),
+                },
+                "progress": {
+                    "current": extra_data.current_governor,
+                    "total": extra_data.target_governor
+                }
+            })
+        except Exception as e:
+            logger.error(f"Error saving governor data: {str(e)}")
+            raise
 
     def _update_ui(self, data):
         # Actual UI updates happen in main thread

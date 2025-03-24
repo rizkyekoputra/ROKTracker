@@ -661,15 +661,22 @@ class App(QMainWindow):
 
     def governor_callback(self, gov_data: List[GovernorData], extra_data: AdditionalData):
         batch_data: Dict[str, str | int] = {}
+        # Build up tuples that match the expected types
+        batch_items: List[tuple[str, str | int]] = []
+        
         for index, gov in enumerate(gov_data):
-            batch_data.update({f"name-{index}": gov.name})
-            batch_data.update({f"score-{index}": to_int_or(gov.score, "Unknown")})
-
-        batch_data.update({
-            "govs": f"{extra_data.current_page * extra_data.govs_per_page} to {(extra_data.current_page + 1) * extra_data.govs_per_page} of {extra_data.target_governor}",
-            "time": extra_data.current_time,
-            "eta": extra_data.eta(),
-        })
+            batch_items.extend([
+                (f"name-{index}", gov.name),
+                (f"score-{index}", to_int_or(gov.score, "Unknown"))
+            ])
+        
+        batch_items.extend([
+            ("govs", f"{extra_data.current_page * extra_data.govs_per_page} to {(extra_data.current_page + 1) * extra_data.govs_per_page} of {extra_data.target_governor}"),
+            ("time", extra_data.current_time.strftime("%H:%M:%S")),
+            ("eta", extra_data.eta())
+        ])
+        
+        batch_data.update(batch_items)
 
         # Use signal to update UI safely from thread
         self.update_ui_signal.emit({"batch_data": batch_data})

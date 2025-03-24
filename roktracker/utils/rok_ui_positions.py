@@ -24,7 +24,7 @@ ocr_regions = {
     "rss_assisted": (1130, 688, 183, 40),
     "alliance_helps": (1130, 746, 183, 40),
     # city hall level check
-    "city_hall_level": (1218, 633, 34, 25),
+    "city_hall_level": (1218, 634, 32, 22),
     # settings and search
     "settings_button": (1348, 780, 80, 25),
     "search_governor": (1074, 307, 160, 25),

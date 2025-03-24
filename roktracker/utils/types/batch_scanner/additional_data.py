@@ -1,20 +1,16 @@
 import datetime
 
-from dataclasses import dataclass
+from pydantic import BaseModel
 
 from roktracker.utils.general import format_timedelta_to_HHMMSS
 
 
-@dataclass
-class AdditionalData:
-    current_governor: int
+class AdditionalData(BaseModel):
+    current_page: int
+    govs_per_page: int
     target_governor: int
-    skipped_governors: int
-    power_ok: str
-    kills_ok: str
-    reconstruction_success: str
     remaining_sec: float
-    current_time: str = datetime.datetime.now().strftime("%H:%M:%S")
+    current_time: datetime.datetime = datetime.datetime.now().astimezone()
 
     def eta(self) -> str:
         return format_timedelta_to_HHMMSS(
