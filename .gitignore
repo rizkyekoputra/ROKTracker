@@ -624,3 +624,5 @@ deps/tessdata
 deps/*.whl
 historical_data.db
 reports/
+historical_data.db-shm
+historical_data.db-wal
