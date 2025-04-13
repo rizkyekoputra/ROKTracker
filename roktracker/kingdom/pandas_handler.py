@@ -40,13 +40,17 @@ class PandasHandler:
                 return "Invalid"
             return value
 
+        # Auto set city hall level to 25 if power threshold is met
+        power = GovernorData.intify_value(gov_data.power)
+        if isinstance(power, int) and power >= 25000000:
+            gov_data.city_hall_level = 25
+
         self.data_list.append(
             {
                 "ID": format_value(GovernorData.intify_value(gov_data.id)),
                 "Name": gov_data.name,
+                "Alliance": gov_data.alliance.rstrip(),
                 "Power": format_value(GovernorData.intify_value(gov_data.power)),
-                "Killpoints": format_value(GovernorData.intify_value(gov_data.killpoints)),
-                "Deads": format_value(GovernorData.intify_value(gov_data.dead)),
                 "T1 Kills": format_value(GovernorData.intify_value(gov_data.t1_kills)),
                 "T2 Kills": format_value(GovernorData.intify_value(gov_data.t2_kills)),
                 "T3 Kills": format_value(GovernorData.intify_value(gov_data.t3_kills)),
@@ -54,11 +58,12 @@ class PandasHandler:
                 "T5 Kills": format_value(GovernorData.intify_value(gov_data.t5_kills)),
                 "Total Kills": format_value(GovernorData.intify_value(gov_data.total_kills)),
                 "T45 Kills": format_value(GovernorData.intify_value(gov_data.t45_kills)),
+                "Killpoints": format_value(GovernorData.intify_value(gov_data.killpoints)),
+                "Deads": format_value(GovernorData.intify_value(gov_data.dead)),
                 "Ranged": format_value(GovernorData.intify_value(gov_data.ranged_points)),
                 "Rss Gathered": format_value(GovernorData.intify_value(gov_data.rss_gathered)),
                 "Rss Assistance": format_value(GovernorData.intify_value(gov_data.rss_assistance)),
                 "Helps": format_value(GovernorData.intify_value(gov_data.helps)),
-                "Alliance": gov_data.alliance.rstrip(),
                 "City Hall Level": format_value(gov_data.city_hall_level)
             }
         )
@@ -71,7 +76,7 @@ class PandasHandler:
         else:
             return False
 
-    def get_governors_needing_ch(self, min_power: int = 35000000) -> List[GovernorData]:
+    def get_governors_needing_ch(self, min_power: int = 25000000) -> List[GovernorData]:
         """Get a list of governors that need city hall verification"""
         governors_needing_ch = []
         
@@ -101,8 +106,14 @@ class PandasHandler:
                 city_hall_level=gov_data.get("City Hall Level", 0)
             )
             
+            # Skip CH verification for governors above power threshold
+            if isinstance(governor.power, int) and governor.power >= min_power:
+                governor.city_hall_level = 25
+                continue
+                
             if governor.should_verify_ch(min_power):
                 governors_needing_ch.append(governor)
+                logger.info(f"Governor {governor.name} (ID: {governor.id}) needs CH verification (Power: {governor.power})")
         
         return governors_needing_ch
 

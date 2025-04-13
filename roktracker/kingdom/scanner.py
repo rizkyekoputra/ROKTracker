@@ -65,6 +65,7 @@ def scan_preset_to_scan_options(preset: ScanPreset) -> ScanOptions:
 class KingdomScanner:
 
     def __init__(self, config: FullConfig, scan_options: ScanOptions, port):
+        self.root_dir = get_app_root()  # Move this to the beginning
         self.run_id = generate_random_id(8)
         self.scan_times = []
         self.start_date = datetime.date.today()
@@ -73,6 +74,12 @@ class KingdomScanner:
         self.config = config
         self.timings = config.scan.timings
         self.max_random_delay = config.scan.timings.max_random
+
+        # Initialize OCR engines with configuration
+        initialize_ocr_engines(
+            tesseract_path=self.root_dir / "deps" / "tessdata",
+            config=config
+        )
 
         self.advanced_scroll = config.scan.advanced_scroll
         self.scan_options = scan_options
@@ -85,7 +92,6 @@ class KingdomScanner:
         self._in_search_screen = False
 
         # TODO: Load paths from config
-        self.root_dir = get_app_root()
         self.tesseract_path = Path(self.root_dir / "deps" / "tessdata")
         self.img_path = Path(self.root_dir / "temp_images")
         self.img_path.mkdir(parents=True, exist_ok=True)
@@ -663,30 +669,35 @@ class KingdomScanner:
             
             # Get the governors that need CH verification
             governors_needing_ch = data_handler.get_governors_needing_ch()
-            
-            for gov in governors_needing_ch:
-                if self.stop_scan:
-                    break
+                
+            for i, gov in enumerate(governors_needing_ch):
+                    if self.stop_scan:
+                        break
                     
-                ch_level = self.check_city_hall_level(str(gov.id))
-                if ch_level > 0:
-                    gov.city_hall_level = ch_level
-                    data_handler.update_governor(gov)
-                    data_handler.save()
-                    
-                    additional_info = AdditionalData.model_validate({
-                        "current_governor": amount,
-                        "target_governor": amount,
-                        "skipped_governors": self.inactive_players,
-                        "power_ok": "Not Checked",
-                        "kills_ok": "Not Checked",
-                        "reconstruction_success": "Not Checked",
-                        "remaining_sec": 0,
-                        "current_time": datetime.datetime.now().astimezone(),
-                    })
-                    
-                    self.gov_callback(gov, additional_info)
+                    ch_level = self.check_city_hall_level(str(gov.id))
+                    if ch_level > 0:
+                        gov.city_hall_level = ch_level
+                        data_handler.update_governor(gov)
+                        data_handler.save()
+                        
+                        # Calculate proper progress and timing info
+                        remaining_time = 0
+                        if len(self.scan_times) > 0:
+                            remaining_time = self.get_remaining_time(len(governors_needing_ch) - i - 1)
 
+                        additional_info = AdditionalData.model_validate({
+                            "current_governor": i + 1,
+                            "target_governor": len(governors_needing_ch),
+                            "skipped_governors": 0,  # No skips in CH pass
+                            "power_ok": "CH Pass",
+                            "kills_ok": "CH Pass",
+                            "reconstruction_success": "CH Pass",
+                            "remaining_sec": remaining_time,
+                            "current_time": datetime.datetime.now().astimezone(),
+                        })
+                        
+                        self.gov_callback(gov, additional_info)
+                
         # Add two back button presses to return to main view after CH checks
         if self._in_search_screen:
             self.adb_client.secure_adb_tap(rok_ui.tap_positions["back_button"])
@@ -706,6 +717,7 @@ class KingdomScanner:
         self.state_callback("Checking City Hall level")
         
         # Only navigate to search screen for first governor
+        first_time_in_search = False
         if not hasattr(self, '_in_search_screen') or not self._in_search_screen:
             # Navigate to search screen only once
             self.adb_client.secure_adb_tap(rok_ui.tap_positions["back_button"])
@@ -721,6 +733,7 @@ class KingdomScanner:
             wait_random_range(0.5, self.max_random_delay)
             
             self._in_search_screen = True
+            first_time_in_search = True
         
         # Clear any modal dialogs by tapping empty space first
         self.adb_client.secure_adb_tap((100, 100))
@@ -730,10 +743,12 @@ class KingdomScanner:
         self.adb_client.secure_adb_tap(rok_ui.tap_positions["id_input_field"])
         wait_random_range(0.1, 0.3)
         
-        # Clear field
-        for _ in range(20):
-            self.adb_client.secure_adb_shell("input keyevent KEYCODE_DEL")
-            time.sleep(0.02)
+        # Only clear field if it's not the first time (field is already empty on first entry)
+        if not first_time_in_search:
+            # Clear field
+            for _ in range(15):
+                self.adb_client.secure_adb_shell("input keyevent KEYCODE_DEL")
+                time.sleep(0.01)
         
         # Input new governor ID
         self.adb_client.secure_adb_shell(f"input text {governor_id}")
@@ -776,35 +791,51 @@ class KingdomScanner:
                 preprocessed = preprocess_ch_image(ch_level_region)
                 write_cv2_img(preprocessed, self.img_path / f"ch_level_preprocessed_{attempt}.png", "png")
             
-                # Try OCR with different PSM modes
-                with PyTessBaseAPI(
-                    path=str(self.tesseract_path),
-                    psm=PSM.SINGLE_WORD,
-                    oem=OEM.LSTM_ONLY
-                ) as api:
-                    api.SetVariable("tessedit_char_whitelist", "0123456789")
-                
-                    for psm_mode in [PSM.SINGLE_WORD, PSM.SINGLE_LINE, PSM.SINGLE_CHAR]:
-                        api.SetPageSegMode(psm_mode)
-                        api.SetImage(Image.fromarray(preprocessed))
-                        result = api.GetUTF8Text().strip()
-                        result = re.sub("[^0-9]", "", result)
-                    
-                        if result and result.isdigit():
-                            num = int(result)
-                            # If we get a single digit when it should be double digits
-                            # Check the width of the number region to determine if it should be double digits
-                            bbox = preprocessed.shape
-                            if num <= 9 and bbox[1] > 50:  # If width > 50 pixels, likely double digits
-                                continue
+                # Try with OCR manager first (multiple engines)
+                if ocr_manager.active_engine:
+                    result, engine = ocr_manager.extract_number(preprocessed)
+                    if result and result.isdigit():
+                        num = int(result)
+                        # Validate the result
+                        bbox = preprocessed.shape
+                        if num <= 9 and bbox[1] > 50:  # If width > 50 pixels, likely double digits
+                            continue
                                 
-                            if 1 <= num <= 25:
-                                ch_level = num
-                                self.output_handler(f"Successfully read CH level {ch_level} (attempt {attempt + 1}, PSM mode {psm_mode})")
-                                break
+                        if 1 <= num <= 25:
+                            ch_level = num
+                            self.output_handler(f"Successfully read CH level {ch_level} (attempt {attempt + 1}, engine {engine})")
+                            break
+            
+                # Fallback to traditional Tesseract if OCR manager fails
+                if ch_level == 0:
+                    with PyTessBaseAPI(
+                        path=str(self.tesseract_path),
+                        psm=PSM.SINGLE_WORD,
+                        oem=OEM.LSTM_ONLY
+                    ) as api:
+                        api.SetVariable("tessedit_char_whitelist", "0123456789")
+                    
+                        for psm_mode in [PSM.SINGLE_WORD, PSM.SINGLE_LINE, PSM.SINGLE_CHAR]:
+                            api.SetPageSegMode(psm_mode)
+                            api.SetImage(Image.fromarray(preprocessed))
+                            result = api.GetUTF8Text().strip()
+                            result = re.sub("[^0-9]", "", result)
+                    
+                            if result and result.isdigit():
+                                num = int(result)
+                                # If we get a single digit when it should be double digits
+                                # Check the width of the number region to determine if it should be double digits
+                                bbox = preprocessed.shape
+                                if num <= 9 and bbox[1] > 50:  # If width > 50 pixels, likely double digits
+                                    continue
+                                    
+                                if 1 <= num <= 25:
+                                    ch_level = num
+                                    self.output_handler(f"Successfully read CH level {ch_level} (attempt {attempt + 1}, PSM mode {psm_mode})")
+                                    break
                 
-                    if ch_level > 0:
-                        break
+                        if ch_level > 0:
+                            break
                 
             except Exception as e:
                 self.output_handler(f"Error processing CH level on attempt {attempt + 1}: {str(e)}")
@@ -813,7 +844,7 @@ class KingdomScanner:
         # Clear input field for next governor
         self.adb_client.secure_adb_tap(rok_ui.tap_positions["id_input_field"])
         wait_random_range(0.3, 0.5)
-        for _ in range(20):
+        for _ in range(15):
             self.adb_client.secure_adb_shell("input keyevent KEYCODE_DEL")
             time.sleep(0.02)
     

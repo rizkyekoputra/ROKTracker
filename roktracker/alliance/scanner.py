@@ -11,9 +11,11 @@ from roktracker.alliance.ui_settings import AllianceUI
 from roktracker.utils.adb import *
 from roktracker.utils.general import *
 from roktracker.utils.ocr import *
+from roktracker.utils.ocr import initialize_ocr_engines
 from roktracker.utils.output_formats import OutputFormats
 from tesserocr import PyTessBaseAPI, PSM, OEM  # type: ignore
 from typing import Callable, List
+from roktracker.utils.types.full_config import FullConfig
 
 
 def default_batch_callback(govs: List[GovernorData], extra: AdditionalData) -> None:
@@ -30,7 +32,7 @@ def default_output_handler(msg: str) -> None:
 
 
 class AllianceScanner:
-    def __init__(self, port, config):
+    def __init__(self, port, config: FullConfig):
         self.run_id = generate_random_id(8)
         self.start_date = datetime.date.today()
         self.stop_scan = False
@@ -40,7 +42,8 @@ class AllianceScanner:
         self.govs_per_screen = 6
         self.screens_needed = 0
 
-        self.max_random_delay = config["scan"]["timings"]["max_random"]
+        self.config = config
+        self.max_random_delay = config.scan.timings.max_random
 
         # TODO: Load paths from config
         self.root_dir = get_app_root()
@@ -53,11 +56,14 @@ class AllianceScanner:
         self.batch_callback = default_batch_callback
         self.state_callback = default_state_callback
         self.output_handler = default_output_handler
+        
+        # Initialize OCR engines
+        initialize_ocr_engines(self.tesseract_path, config)
 
         self.adb_client = AdvancedAdbClient(
             str(self.root_dir / "deps" / "platform-tools" / "adb.exe"),
             port,
-            config["general"]["emulator"],
+            config.general.emulator,
             self.root_dir / "deps" / "inputs",
         )
 
@@ -148,11 +154,22 @@ class AllianceScanner:
         ) as api:
             for gov_number in range(0, self.govs_per_screen):
                 gov = self.process_alliance_screen(image, gov_number)
-                api.SetPageSegMode(PSM.SINGLE_LINE)
-                gov_name = ocr_text(api, gov.name_img)
+                
+                # Try to use OCR manager first for name extraction
+                if ocr_manager.active_engine:
+                    gov_name = extract_text_direct(gov.name_img)
+                else:
+                    # Fallback to traditional method
+                    api.SetPageSegMode(PSM.SINGLE_LINE)
+                    gov_name = ocr_text(api, gov.name_img)
 
-                api.SetPageSegMode(PSM.SINGLE_WORD)
-                gov_score = ocr_number(api, gov.score_img)
+                # Try to use OCR manager first for score extraction
+                if ocr_manager.active_engine:
+                    gov_score = extract_number_direct(gov.score_img)
+                else:
+                    # Fallback to traditional method
+                    api.SetPageSegMode(PSM.SINGLE_WORD)
+                    gov_score = ocr_number(api, gov.score_img)
 
                 # fmt: off
                 gov_img_path = str(self.img_path / f"gov_name_{(6 * screen_number) + gov_number}.png")
@@ -183,23 +200,21 @@ class AllianceScanner:
                 break
 
             start_time = time.time()
-            governors = self.scan_screen(i)
+            governors: List[GovernorData] = self.scan_screen(i)
             end_time = time.time()
 
             self.scan_times.append(end_time - start_time)
 
             additional_data = AdditionalData(
-                i,
-                amount,
-                self.govs_per_screen,
-                self.get_remaining_time(self.screens_needed - i),
+                current_page=i,
+                target_governor=amount,
+                govs_per_page=self.govs_per_screen,
+                remaining_sec=self.get_remaining_time(self.screens_needed - i),
             )
 
             self.batch_callback(governors, additional_data)
 
-            self.reached_bottom = (
-                data_handler.write_governors(governors) or self.reached_bottom
-            )
+            self.reached_bottom = data_handler.write_governors(governors) or self.reached_bottom
             data_handler.save()
 
             if self.reached_bottom:

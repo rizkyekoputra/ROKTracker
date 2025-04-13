@@ -648,45 +648,75 @@ class KingdomAnalytics:
             end_date = datetime.now()
             start_date = end_date - timedelta(days=days)
             
-            # Get governor data snapshots
-            governor_data = self.db.get_governor_history(start_date, end_date)
-            
-            if governor_data.empty:
+            # Get governor data snapshots using a single connection
+            conn = self.db.pool.get_connection()
+            try:
+                # Get all governor data in a single query
+                query = """
+                    SELECT g.*, s.scan_date
+                    FROM governor_data g
+                    JOIN scans s ON g.scan_id = s.scan_id
+                    WHERE s.scan_date >= ? AND s.scan_date <= ?
+                    ORDER BY s.scan_date
+                """
+                governor_data = pd.read_sql_query(
+                    query, 
+                    conn,
+                    params=(start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
+                )
+                
+                if governor_data.empty:
+                    logger.warning("No governor data found for the specified date range")
+                    return pd.DataFrame()
+                
+                logger.info(f"Retrieved {len(governor_data)} governor records")
+                
+                # Calculate metrics
+                activity_scores = pd.DataFrame()
+                activity_scores['governor_id'] = governor_data['governor_id'].unique()
+                
+                # Calculate power growth score
+                power_changes = governor_data.groupby('governor_id')['power'].pct_change()
+                activity_scores['power_score'] = power_changes.fillna(0).clip(0, 1)
+                
+                # Calculate killpoints score
+                kp_changes = governor_data.groupby('governor_id')['killpoints'].pct_change()
+                activity_scores['kp_score'] = kp_changes.fillna(0).clip(0, 1)
+                
+                # Calculate help score (normalized)
+                help_stats = governor_data.groupby('governor_id')['helps'].agg(['mean', 'max'])
+                activity_scores['help_score'] = help_stats['mean'] / help_stats['max'].clip(lower=1)
+                
+                # Calculate resource score (normalized)
+                resource_stats = governor_data.groupby('governor_id')[['rss_gathered', 'rss_assistance']].agg(['mean', 'max'])
+                activity_scores['resource_score'] = (
+                    resource_stats['rss_gathered']['mean'] / resource_stats['rss_gathered']['max'].clip(lower=1) +
+                    resource_stats['rss_assistance']['mean'] / resource_stats['rss_assistance']['max'].clip(lower=1)
+                ) / 2
+                
+                # Apply weights from config
+                activity_scores['activity_score'] = (
+                    activity_scores['power_score'] * weights.power_score +
+                    activity_scores['kp_score'] * weights.kp_score +
+                    activity_scores['help_score'] * weights.help_score +
+                    activity_scores['resource_score'] * weights.rss_score
+                )
+                
+                # Add governor names and alliance info
+                latest_data = governor_data.groupby('governor_id').last()
+                activity_scores['name'] = latest_data['name']
+                activity_scores['alliance'] = latest_data['alliance']
+                
+                # Sort by activity score
+                activity_scores = activity_scores.sort_values('activity_score', ascending=False)
+                
+                logger.info(f"Calculated activity scores for {len(activity_scores)} governors")
+                return activity_scores
+                
+            except Exception as e:
+                logger.error(f"Error calculating activity scores: {str(e)}")
                 return pd.DataFrame()
-
-            # Calculate metrics
-            activity_scores = pd.DataFrame()
-            activity_scores['governor_id'] = governor_data['governor_id'].unique()
-            
-            # Calculate power growth score
-            power_changes = governor_data.groupby('governor_id')['power'].pct_change()
-            activity_scores['power_score'] = power_changes.fillna(0).clip(0, 1)
-            
-            # Calculate killpoints score
-            kp_changes = governor_data.groupby('governor_id')['killpoints'].pct_change()
-            activity_scores['kp_score'] = kp_changes.fillna(0).clip(0, 1)
-            
-            # Calculate help score (normalized)
-            help_stats = governor_data.groupby('governor_id')['helps'].agg(['mean', 'max'])
-            activity_scores['help_score'] = help_stats['mean'] / help_stats['max'].max()
-            
-            # Calculate resources score (normalized) - Changed to match other metrics' normalization
-            rss_stats = governor_data.groupby('governor_id')['resources_gathered'].agg(['mean', 'max'])
-            activity_scores['rss_score'] = rss_stats['mean'] / rss_stats['max'].max()
-            
-            # Calculate overall activity score using configured weights
-            activity_scores['activity_score'] = (
-                activity_scores['power_score'] * weights.power_score +
-                activity_scores['kp_score'] * weights.kp_score +
-                activity_scores['help_score'] * weights.help_score +
-                activity_scores['rss_score'] * weights.rss_score
-            )
-            
-            # Normalize final score to 0-100 range
-            activity_scores['activity_score'] = activity_scores['activity_score'] * 100
-            
-            return activity_scores
-            
+                
         except Exception as e:
-            logger.error(f"Error calculating activity scores: {str(e)}")
+            logger.error(f"Error in get_activity_scores: {str(e)}")
             return pd.DataFrame()

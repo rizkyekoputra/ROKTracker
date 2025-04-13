@@ -8,6 +8,11 @@ from queue import Queue
 from typing import Dict, Any, Optional
 from roktracker.kingdom.types.governor_data import GovernorData
 from roktracker.utils.file_manager import load_config
+import threading
+import logging
+
+# Configure logger
+logger = logging.getLogger(__name__)
 
 class CacheEntry:
     def __init__(self, data: Any, expiry: datetime):
@@ -19,53 +24,84 @@ class Cache:
         self._cache: Dict[str, CacheEntry] = {}
         self._lock = Lock()
         self.default_ttl = default_ttl
+        self._local = threading.local()
 
     def get(self, key: str) -> Optional[Any]:
-        with self._lock:
-            if key in self._cache:
-                entry = self._cache[key]
-                if entry.expiry > datetime.now():
-                    return entry.data
-                else:
-                    del self._cache[key]
-            return None
+        if not hasattr(self._local, 'cache'):
+            self._local.cache = {}
+        if key in self._local.cache:
+            entry = self._local.cache[key]
+            if entry.expiry > datetime.now():
+                return entry.data
+            else:
+                del self._local.cache[key]
+        return None
 
     def set(self, key: str, value: Any, ttl: Optional[int] = None):
-        with self._lock:
-            expiry = datetime.now() + timedelta(seconds=ttl or self.default_ttl)
-            self._cache[key] = CacheEntry(value, expiry)
+        if not hasattr(self._local, 'cache'):
+            self._local.cache = {}
+        expiry = datetime.now() + timedelta(seconds=ttl or self.default_ttl)
+        self._local.cache[key] = CacheEntry(value, expiry)
 
     def invalidate(self, key: Optional[str] = None):
-        with self._lock:
-            if key:
-                self._cache.pop(key, None)
-            else:
-                self._cache.clear()
+        if not hasattr(self._local, 'cache'):
+            self._local.cache = {}
+        if key:
+            self._local.cache.pop(key, None)
+        else:
+            self._local.cache.clear()
 
 class ConnectionPool:
     def __init__(self, db_path: str, max_connections: int = 5):
         self.db_path = db_path
         self.max_connections = max_connections
-        self.connections: Queue[sqlite3.Connection] = Queue()
-        self.lock = Lock()
-        self._initialize_pool()
-
-    def _initialize_pool(self):
-        for _ in range(self.max_connections):
-            conn = sqlite3.connect(self.db_path)
-            conn.execute("PRAGMA foreign_keys = ON")
-            self.connections.put(conn)
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._connections = {}
+        self._busy = set()
 
     def get_connection(self) -> sqlite3.Connection:
-        return self.connections.get()
+        """Get a connection for the current thread"""
+        thread_id = threading.get_ident()
+        
+        # If this thread already has a connection, return it
+        if hasattr(self._local, 'connection'):
+            return self._local.connection
+            
+        # Create a new connection for this thread
+        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout = 5000")  # 5 second timeout
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA foreign_keys = ON")
+        
+        # Store the connection in thread-local storage
+        self._local.connection = conn
+        return conn
 
     def return_connection(self, conn: sqlite3.Connection):
-        self.connections.put(conn)
+        """Return a connection to the pool"""
+        # Since we're using thread-local storage, we don't need to do anything here
+        # The connection will be automatically cleaned up when the thread ends
+        pass
 
     def close_all(self):
-        while not self.connections.empty():
-            conn = self.connections.get()
-            conn.close()
+        """Close all connections"""
+        with self._lock:
+            for conn in self._connections.values():
+                try:
+                    conn.close()
+                except:
+                    pass
+            self._connections.clear()
+            self._busy.clear()
+            
+            # Also close thread-local connections
+            if hasattr(self._local, 'connection'):
+                try:
+                    self._local.connection.close()
+                except:
+                    pass
+                del self._local.connection
 
 class HistoricalDatabase:
     _instance = None
@@ -76,6 +112,10 @@ class HistoricalDatabase:
 
     def __new__(cls, db_path="historical_data.db"):
         with cls._lock:
+            # Reset instance if database file doesn't exist
+            if cls._instance is not None and not Path(cls._instance.db_path).exists():
+                cls._instance = None
+                
             if cls._instance is None:
                 cls._instance = super().__new__(cls)
                 cls._instance.db_path = Path(db_path)
@@ -91,8 +131,8 @@ class HistoricalDatabase:
 
     def _init_db(self):
         """Initialize database with required tables"""
+        conn = self.pool.get_connection()
         try:
-            conn = self.pool.get_connection()
             with conn:
                 # Enable foreign key support
                 conn.execute("PRAGMA foreign_keys = ON")
@@ -154,8 +194,6 @@ class HistoricalDatabase:
                 conn.commit()
         except sqlite3.Error as e:
             raise RuntimeError(f"Failed to initialize database: {str(e)}")
-        finally:
-            self.pool.return_connection(conn)
 
     def save_scan_data(self, scan_id: str, kingdom_name: str, governors: list):
         """Save scan data to the database"""
@@ -163,48 +201,52 @@ class HistoricalDatabase:
         self._cache.invalidate()
         
         conn = self.pool.get_connection()
-        cursor = conn.cursor()
-        
-        # First save scan metadata with scan_name and total_governors
-        cursor.execute("""
-            INSERT OR IGNORE INTO scans (scan_id, scan_name, scan_date, total_governors)
-            VALUES (?, ?, datetime('now'), ?)
-        """, (scan_id, kingdom_name, len(governors)))
-        
-        # Then save governor data
-        for gov in governors:
-            cursor.execute("""
-                INSERT INTO governor_data (
-                    scan_id, governor_id, name, power, killpoints, city_hall_level,
-                    alliance, t1_kills, t2_kills, t3_kills, t4_kills, t5_kills,
-                    t4t5_kills, total_kills, dead, ranged_points, rss_gathered,
-                    rss_assistance, helps
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                scan_id,
-                GovernorData.intify_value(gov.id),
-                gov.name,
-                GovernorData.intify_value(gov.power),
-                GovernorData.intify_value(gov.killpoints),
-                gov.city_hall_level,
-                gov.alliance,
-                GovernorData.intify_value(gov.t1_kills),
-                GovernorData.intify_value(gov.t2_kills),
-                GovernorData.intify_value(gov.t3_kills),
-                GovernorData.intify_value(gov.t4_kills),
-                GovernorData.intify_value(gov.t5_kills),
-                GovernorData.intify_value(gov.t45_kills),
-                GovernorData.intify_value(gov.total_kills),
-                GovernorData.intify_value(gov.dead),
-                GovernorData.intify_value(gov.ranged_points),
-                GovernorData.intify_value(gov.rss_gathered),
-                GovernorData.intify_value(gov.rss_assistance),
-                GovernorData.intify_value(gov.helps)
-            ))
-        
-        conn.commit()
-        self.pool.return_connection(conn)
+        try:
+            with conn:
+                cursor = conn.cursor()
+                
+                # First save scan metadata with scan_name and total_governors
+                cursor.execute("""
+                    INSERT OR IGNORE INTO scans (scan_id, scan_name, scan_date, total_governors)
+                    VALUES (?, ?, datetime('now'), ?)
+                """, (scan_id, kingdom_name, len(governors)))
+                
+                # Then save governor data
+                for gov in governors:
+                    cursor.execute("""
+                        INSERT INTO governor_data (
+                            scan_id, governor_id, name, power, killpoints, city_hall_level,
+                            alliance, t1_kills, t2_kills, t3_kills, t4_kills, t5_kills,
+                            t4t5_kills, total_kills, dead, ranged_points, rss_gathered,
+                            rss_assistance, helps
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        scan_id,
+                        GovernorData.intify_value(gov.id),
+                        gov.name,
+                        GovernorData.intify_value(gov.power),
+                        GovernorData.intify_value(gov.killpoints),
+                        gov.city_hall_level,
+                        gov.alliance,
+                        GovernorData.intify_value(gov.t1_kills),
+                        GovernorData.intify_value(gov.t2_kills),
+                        GovernorData.intify_value(gov.t3_kills),
+                        GovernorData.intify_value(gov.t4_kills),
+                        GovernorData.intify_value(gov.t5_kills),
+                        GovernorData.intify_value(gov.t45_kills),
+                        GovernorData.intify_value(gov.total_kills),
+                        GovernorData.intify_value(gov.dead),
+                        GovernorData.intify_value(gov.ranged_points),
+                        GovernorData.intify_value(gov.rss_gathered),
+                        GovernorData.intify_value(gov.rss_assistance),
+                        GovernorData.intify_value(gov.helps)
+                    ))
+                
+                conn.commit()
+        except sqlite3.Error as e:
+            logger.error(f"Error saving scan data: {str(e)}")
+            raise
 
     def get_all_governors(self):
         """Get list of all unique governors from the latest scan"""
@@ -224,49 +266,57 @@ class HistoricalDatabase:
             ORDER BY name
         """
         conn = self.pool.get_connection()
-        df = pd.read_sql_query(query, conn)
-        self.pool.return_connection(conn)
-        result = df.to_dict('records')
-        self._cache.set(cache_key, result)
-        return result
+        try:
+            df = pd.read_sql_query(query, conn)
+            result = df.to_dict('records')
+            self._cache.set(cache_key, result)
+            return result
+        except sqlite3.Error as e:
+            logger.error(f"Error getting all governors: {str(e)}")
+            return []
 
-    def get_governor_history(self, governor_id, days=None):
-        """Get historical data for a governor, optionally limited to recent days"""
+    def get_governor_history(self, governor_id=None, start_date=None, end_date=None, days=None):
+        """Get historical data for a governor, optionally limited by date range or days"""
         conn = self.pool.get_connection()
         try:
-            # Optimized query using index on governor_id and scan_date
+            query = """
+                SELECT s.scan_date, g.*
+                FROM governor_data g
+                JOIN scans s ON g.scan_id = s.scan_id
+                WHERE 1=1
+            """
+            params = []
+            
+            if governor_id:
+                query += " AND g.governor_id = ?"
+                params.append(governor_id)
+            
+            if start_date:
+                query += " AND s.scan_date >= ?"
+                params.append(start_date)
+            
+            if end_date:
+                query += " AND s.scan_date <= ?"
+                params.append(end_date)
+            
             if days:
-                query = """
-                    SELECT s.scan_date, g.*
-                    FROM governor_data g
-                    JOIN scans s ON g.scan_id = s.scan_id
-                    WHERE g.governor_id = ?
-                    AND s.scan_date >= date('now', ?)
-                    ORDER BY s.scan_date
-                    /* USING INDEX idx_governor_scan */
-                """
-                df = pd.read_sql_query(query, conn, 
-                                     params=(governor_id, f'-{days} days'))
-            else:
-                query = """
-                    SELECT s.scan_date, g.*
-                    FROM governor_data g
-                    JOIN scans s ON g.scan_id = s.scan_id
-                    WHERE g.governor_id = ?
-                    ORDER BY s.scan_date
-                    /* USING INDEX idx_governor_scan */
-                """
-                df = pd.read_sql_query(query, conn, 
-                                     params=(governor_id,))
+                query += " AND s.scan_date >= date('now', ?)"
+                params.append(f'-{days} days')
+            
+            query += " ORDER BY s.scan_date"
+            
+            df = pd.read_sql_query(query, conn, params=params)
 
             numeric_columns = ['power', 'killpoints', 't1_kills', 't2_kills', 
-                             't3_kills', 't4_kills', 't5_kills', 'dead', 
-                             'rss_gathered', 'rss_assistance', 'helps']
+                             't3_kills', 't4_kills', 't5_kills', 't4t5_kills',
+                             'total_kills', 'dead', 'rss_gathered', 'rss_assistance', 
+                             'helps']
             for col in numeric_columns:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
             return df
-        finally:
-            self.pool.return_connection(conn)
+        except sqlite3.Error as e:
+            logger.error(f"Error getting governor history: {str(e)}")
+            return pd.DataFrame()
 
     def get_kingdom_trends(self, days=30):
         cache_key = f"kingdom_trends_{days}"
@@ -288,23 +338,36 @@ class HistoricalDatabase:
             ORDER BY s.scan_date
         """
         conn = self.pool.get_connection()
-        df = pd.read_sql_query(query, conn, 
-                             params=(f'-{days} days',))
-                             
-        # Ensure numeric columns have correct dtypes
-        numeric_columns = ['avg_power', 'avg_killpoints', 'active_governors', 
-                         'total_t4t5_kills']
-        for col in numeric_columns:
-            df[col] = pd.to_numeric(df[col], errors='coerce')
-        self.pool.return_connection(conn)
-        self._cache.set(cache_key, df)
-        return df
+        try:
+            df = pd.read_sql_query(query, conn, params=(f'-{days} days',))
+            
+            # Ensure numeric columns have correct dtypes
+            numeric_columns = ['avg_power', 'avg_killpoints', 'active_governors', 
+                             'total_t4t5_kills']
+            for col in numeric_columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            self._cache.set(cache_key, df)
+            return df
+        except sqlite3.Error as e:
+            logger.error(f"Error getting kingdom trends: {str(e)}")
+            return pd.DataFrame()
 
     def get_top_governors(self, metric='power', limit=10):
         cache_key = f"top_governors_{metric}_{limit}"
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
+
+        # Handle metric parameter whether it's a dict or string
+        if isinstance(metric, dict):
+            metric = metric.get('value', 'power')
+        elif not isinstance(metric, str):
+            metric = str(metric)
+
+        # Validate metric against allowed columns
+        allowed_columns = {'power', 'killpoints', 't4t5_kills', 't4_kills', 't5_kills', 'dead', 'helps', 'rss_gathered', 'rss_assistance'}
+        if metric not in allowed_columns:
+            metric = 'power'  # Default to power if invalid metric
 
         # Optimized query using covering index for initial sort
         query = """
@@ -335,8 +398,9 @@ class HistoricalDatabase:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
             self._cache.set(cache_key, df)
             return df
-        finally:
-            self.pool.return_connection(conn)
+        except sqlite3.Error as e:
+            logger.error(f"Error getting top governors: {str(e)}")
+            return pd.DataFrame()
 
     def get_alliance_statistics(self):
         cache_key = "alliance_stats"
@@ -396,5 +460,135 @@ class HistoricalDatabase:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
             self._cache.set(cache_key, df)
             return df
-        finally:
-            self.pool.return_connection(conn)
+        except sqlite3.Error as e:
+            logger.error(f"Error getting alliance statistics: {str(e)}")
+            return pd.DataFrame()
+
+    def get_latest_scan(self):
+        """Get the most recent scan data with summary statistics"""
+        query = """
+            WITH latest_scan AS (
+                SELECT scan_id FROM scans 
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            SELECT 
+                s.scan_date,
+                CAST(AVG(g.power) as INTEGER) as avg_power,
+                CAST(SUM(g.power) as INTEGER) as total_power,
+                CAST(AVG(g.killpoints) as INTEGER) as avg_killpoints,
+                CAST(SUM(g.killpoints) as INTEGER) as total_kills,
+                COUNT(*) as active_governors,
+                CAST(SUM(g.power) - (
+                    SELECT CAST(SUM(g2.power) as INTEGER)
+                    FROM governor_data g2
+                    JOIN scans s2 ON g2.scan_id = s2.scan_id
+                    WHERE s2.scan_date = (
+                        SELECT scan_date FROM scans 
+                        WHERE scan_date < s.scan_date 
+                        ORDER BY scan_date DESC LIMIT 1
+                    )
+                ) as INTEGER) as power_change,
+                CAST(SUM(g.t4_kills + g.t5_kills) as INTEGER) as total_t4t5
+            FROM governor_data g
+            JOIN scans s ON g.scan_id = s.scan_id
+            JOIN latest_scan ls ON g.scan_id = ls.scan_id
+            GROUP BY s.scan_id, s.scan_date
+        """
+        
+        conn = self.pool.get_connection()
+        try:
+            df = pd.read_sql_query(query, conn)
+            return df.to_dict('records')[0] if not df.empty else None
+        except sqlite3.Error as e:
+            logger.error(f"Error getting latest scan: {str(e)}")
+            return None
+
+    def get_latest_scan_governors(self):
+        """Get governor data from the most recent scan"""
+        query = """
+            WITH latest_scan AS (
+                SELECT scan_id FROM scans 
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            SELECT g.*, s.scan_date
+            FROM governor_data g
+            JOIN scans s ON g.scan_id = s.scan_id
+            JOIN latest_scan ls ON g.scan_id = ls.scan_id
+            ORDER BY g.power DESC
+        """
+        
+        conn = self.pool.get_connection()
+        try:
+            df = pd.read_sql_query(query, conn)
+            return df.to_dict('records')
+        except sqlite3.Error as e:
+            logger.error(f"Error getting latest scan governors: {str(e)}")
+            return []
+
+    def get_previous_scan_governors(self):
+        """Get governor data from the previous scan"""
+        query = """
+            WITH latest_scan_date AS (
+                SELECT scan_date FROM scans 
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            SELECT g.*, s.scan_date
+            FROM governor_data g
+            JOIN scans s ON g.scan_id = s.scan_id
+            WHERE s.scan_date = (
+                SELECT scan_date FROM scans 
+                WHERE scan_date < (SELECT scan_date FROM latest_scan_date)
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            ORDER BY g.power DESC
+        """
+        
+        conn = self.pool.get_connection()
+        try:
+            df = pd.read_sql_query(query, conn)
+            return df.to_dict('records')
+        except sqlite3.Error as e:
+            logger.error(f"Error getting previous scan governors: {str(e)}")
+            return []
+
+    def get_governor_by_id(self, governor_id):
+        """Get governor data by ID from the latest scan"""
+        query = """
+            WITH latest_scan AS (
+                SELECT scan_id FROM scans 
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            SELECT g.*
+            FROM governor_data g
+            JOIN latest_scan ls ON g.scan_id = ls.scan_id
+            WHERE g.governor_id = ?
+        """
+        
+        conn = self.pool.get_connection()
+        try:
+            df = pd.read_sql_query(query, conn, params=(governor_id,))
+            return df.to_dict('records')[0] if not df.empty else None
+        except sqlite3.Error as e:
+            logger.error(f"Error getting governor by ID: {str(e)}")
+            return None
+
+    def get_governor_details(self, governor_name):
+        """Get governor data by name from the latest scan"""
+        query = """
+            WITH latest_scan AS (
+                SELECT scan_id FROM scans 
+                ORDER BY scan_date DESC LIMIT 1
+            )
+            SELECT g.*
+            FROM governor_data g
+            JOIN latest_scan ls ON g.scan_id = ls.scan_id
+            WHERE g.name = ?
+        """
+        
+        conn = self.pool.get_connection()
+        try:
+            df = pd.read_sql_query(query, conn, params=(governor_name,))
+            return df.to_dict('records')[0] if not df.empty else None
+        except sqlite3.Error as e:
+            logger.error(f"Error getting governor by name: {str(e)}")
+            return None

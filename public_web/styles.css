@@ -1,0 +1,143 @@
+/* General styles */
+body {
+    background-color: #f8f9fa;
+}
+
+.navbar {
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+
+.card {
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    border: none;
+    margin-bottom: 1rem;
+}
+
+.card-title {
+    color: #2c3e50;
+    font-weight: 600;
+}
+
+/* Stats cards */
+.card-text {
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: #3498db;
+}
+
+/* Tables */
+.table-responsive {
+    overflow-x: auto;
+}
+
+.table th {
+    white-space: nowrap;
+    background-color: #f8f9fa;
+}
+
+.table td {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+/* Add subtle hover effect on table rows */
+.table-hover tbody tr:hover {
+    background-color: rgba(0, 123, 255, 0.05);
+}
+
+/* Style the pagination controls */
+.btn-group .btn {
+    min-width: 100px;
+}
+
+/* Style the page info text */
+#pageInfo {
+    font-size: 0.9rem;
+}
+
+/* Add subtle animation to page transitions */
+.table tbody tr {
+    transition: opacity 0.2s ease-in-out;
+}
+
+/* Format numbers with appropriate spacing */
+.table td:nth-child(4),
+.table td:nth-child(5),
+.table td:nth-child(6),
+.table td:nth-child(7),
+.table td:nth-child(8),
+.table td:nth-child(10) {
+    text-align: right;
+    font-family: monospace;
+    padding-right: 1rem;
+}
+
+/* Make the alliance column slightly smaller */
+.table td:nth-child(9) {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Style the action buttons */
+.table .btn {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+}
+
+/* Charts */
+.chart-container {
+    background: white;
+    padding: 1rem;
+    border-radius: 0.25rem;
+}
+
+/* Rankings */
+#governorsTable tr:hover,
+#alliancesTable tr:hover,
+#activityTable tr:hover {
+    background-color: #f8f9fa;
+    cursor: pointer;
+}
+
+/* KvK section */
+#kvk .card {
+    height: 100%;
+}
+
+#passTable td:nth-child(2) {
+    font-weight: 500;
+}
+
+#passTable td:nth-child(2)[data-status="active"] {
+    color: #2ecc71;
+}
+
+#passTable td:nth-child(2)[data-status="inactive"] {
+    color: #e74c3c;
+}
+
+/* Comparison section */
+#compareKingdom {
+    max-width: 200px;
+}
+
+/* Activity scores */
+#activityTable td:nth-child(4),
+#activityTable td:nth-child(5),
+#activityTable td:nth-child(6),
+#activityTable td:nth-child(7),
+#activityTable td:nth-child(8) {
+    font-weight: 500;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+    .card-text {
+        font-size: 1.25rem;
+    }
+    
+    .table-responsive {
+        margin: 0 -1rem;
+    }
+}

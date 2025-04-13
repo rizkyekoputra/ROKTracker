@@ -116,40 +116,66 @@ class AdvancedAdbClient:
 
     def secure_adb_shell(self, command_to_execute: str) -> str:
         result = ""
-        for i in range(3):
+        max_retries = 5  # Increased from 3
+        for i in range(max_retries):
             try:
                 if not self.device:
                     self.start_adb()  # Ensure device is initialized
                 if not self.device:
                     raise AdbError("Failed to initialize ADB device")
+                
+                # Verify device is responsive before sending command
+                try:
+                    self.device.shell('echo "test connection"')
+                except:
+                    raise AdbError("Device not responsive")
                     
                 result = str(self.device.shell(command_to_execute))
                 return result
             except Exception as e:
-                console.print(f"[red]ADB command failed: {str(e)}[/red]")
+                console.print(f"[red]ADB command failed (attempt {i+1}/{max_retries}): {str(e)}[/red]")
                 self.kill_adb()
-                self.start_adb()
-        return result
+                time.sleep(2)  # Increased delay between retries
+                try:
+                    self.start_adb()
+                except:
+                    time.sleep(3)  # Additional delay if start_adb fails
+                    continue
+        raise AdbError(f"Failed to execute ADB command after {max_retries} attempts: {command_to_execute}")
 
     def secure_adb_tap(self, position: Tuple[int, int]):
         self.secure_adb_shell(f"input tap {position[0]} {position[1]}")
 
     def secure_adb_screencap(self) -> Image:
         result = NewImage(mode="RGB", size=(1, 1))
-        for i in range(3):
+        max_retries = 5  # Increased from 3
+        for i in range(max_retries):
             try:
                 if not self.device:
                     self.start_adb()  # Ensure device is initialized
                 if not self.device:
                     raise AdbError("Failed to initialize ADB device")
+                
+                # Verify device is responsive before capture
+                try:
+                    self.device.shell('echo "test connection"')
+                except:
+                    raise AdbError("Device not responsive")
                     
                 result = self.device.takeSnapshot(reconnect=True)
+                if result.size == (1, 1):
+                    raise AdbError("Invalid screenshot size")
                 return result
             except Exception as e:
-                console.print(f"[red]Screenshot failed: {str(e)}[/red]")
+                console.print(f"[red]Screenshot failed (attempt {i+1}/{max_retries}): {str(e)}[/red]")
                 self.kill_adb()
-                self.start_adb()
-        return result
+                time.sleep(2)  # Increased delay between retries
+                try:
+                    self.start_adb()
+                except:
+                    time.sleep(3)  # Additional delay if start_adb fails
+                    continue
+        return result  # Return empty image if all retries fail
 
     def adb_send_events(self, input_device_name: str, event_file: str | Path) -> None:
         if input_device_name == "Touch":

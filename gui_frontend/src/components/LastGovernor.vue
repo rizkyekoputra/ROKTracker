@@ -81,6 +81,7 @@
           <q-item-section>Helps</q-item-section>
           <q-item-section side>{{ formatNumber(kingdomStore.lastGovernor.helps) }}</q-item-section>
         </q-item>
+        <q-separator />
         <q-item>
           <q-item-section>City Hall</q-item-section>
           <q-item-section side>{{

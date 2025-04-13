@@ -31,23 +31,35 @@ class GovernorData(BaseModel):
     @computed_field
     @property
     def t45_kills(self) -> int | str:
-        if isinstance(self.t4_kills, int) and isinstance(self.t5_kills, int):
-            return self.t4_kills + self.t5_kills
+        t4 = to_int_check(self.t4_kills)
+        t5 = to_int_check(self.t5_kills)
+        if t4 >= 0 and t5 >= 0:
+            return t4 + t5
         return "Skipped"
 
     @computed_field
     @property
     def total_kills(self) -> int | str:
-        if (isinstance(self.t1_kills, int) and isinstance(self.t2_kills, int) 
-            and isinstance(self.t3_kills, int) and isinstance(self.t4_kills, int) 
-            and isinstance(self.t5_kills, int)):
-            return self.t1_kills + self.t2_kills + self.t3_kills + self.t4_kills + self.t5_kills
+        t1 = to_int_check(self.t1_kills)
+        t2 = to_int_check(self.t2_kills)
+        t3 = to_int_check(self.t3_kills)
+        t4 = to_int_check(self.t4_kills)
+        t5 = to_int_check(self.t5_kills)
+        if t1 >= 0 and t2 >= 0 and t3 >= 0 and t4 >= 0 and t5 >= 0:
+            return t1 + t2 + t3 + t4 + t5
         return "Skipped"
 
     def should_verify_ch(self, min_power: int = 25000000) -> bool:
         """Check if this governor needs city hall verification"""
-        power = self.power if isinstance(self.power, int) else int(self.power or 0)
-        return power < min_power
+        try:
+            power = self.power if isinstance(self.power, int) else int(self.power or 0)
+            # If power is above threshold, no need to verify
+            if power >= min_power:
+                return False
+            # Otherwise check if power is valid for manual verification
+            return power > 0
+        except (ValueError, TypeError):
+            return False
 
     def flag_unknown(self):
         for field in self.model_fields:

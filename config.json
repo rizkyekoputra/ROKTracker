@@ -26,16 +26,32 @@
       "jsonl": false
     },
     "activity_weights": {
-      "power_score": 0.25,
+      "power_score": 0.2,
       "kp_score": 0.1,
-      "help_score": 0.5,
-      "rss_score": 0.15
+      "help_score": 0.4,
+      "rss_score": 0.3
+    }
+  },
+  "ocr": {
+    "fallback_order": ["Tesseract", "EasyOCR", "PaddleOCR"],
+    "tesseract": {
+      "psm": 7,
+      "oem": 1
+    },
+    "easyocr": {
+      "languages": ["en"],
+      "gpu": false
+    },
+    "paddleocr": {
+      "lang": "en",
+      "use_gpu": false,
+      "use_angle_cls": true
     }
   },
   "general": {
     "emulator": "bluestacks",
     "bluestacks": {
-      "name": "Rok Tracker",
+      "name": "BlueStacks App Player",
       "config": "C:\\ProgramData\\BlueStacks_nxt\\bluestacks.conf"
     },
     "adb_port": 5555

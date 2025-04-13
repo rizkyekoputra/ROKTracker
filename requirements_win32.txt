@@ -8,6 +8,7 @@ culebratester-client==2.0.73
 customtkinter==5.2.2
 cycler==0.12.1
 darkdetect==0.8.0
+easyocr>=1.7.0
 et-xmlfile==1.1.0
 fonttools==4.49.0
 idna==3.6
@@ -20,6 +21,8 @@ opencv-python>=4.9.0.80
 opencv-python-headless==4.9.0.80
 openpyxl>=3.1.2
 packaging==23.2
+paddleocr>=2.6.0.3
+paddlepaddle>=2.4.2
 pandas>=2.2.1
 pathvalidate==3.2.0
 pefile==2023.2.7

@@ -38,8 +38,7 @@ from roktracker.utils.database import HistoricalDatabase
 import json
 from datetime import datetime, timedelta
 
-from roktracker.utils.database import HistoricalDatabase
-
+# Create a single database instance at module level
 db = HistoricalDatabase()
 
 logging.basicConfig(
@@ -113,31 +112,40 @@ class ScanCallbackHandler:
         window.evaluate_js(js)
         return ""
 
-    def notify(self, title: str, message: str, type: str = "info"):
-        window.evaluate_js(f"""
-            $q.notify({{
-                type: '{type}',
-                message: '{message}',
-                timeout: 3000
-            }})
-        """)
-
     def kingdom_governor_callback(
         self, gov_data: KingdomGovernorData, extra_data: KingdomAdditionalData
     ) -> None:
+        if extra_data.ch_verification_mode:
+            logger.info(f"Processing city hall verification: ID={gov_data.id}, Name={gov_data.name}, CH Level={gov_data.city_hall_level}, Progress={extra_data.ch_current_governor}/{extra_data.ch_total_governors}")
+        else:
+            logger.info(f"Processing governor update: ID={gov_data.id}, Name={gov_data.name}, Current={extra_data.current_governor}/{extra_data.target_governor}")
+        
+        # Properly escape the JSON data
+        gov_json = gov_data.model_dump_json()
+        extra_json = extra_data.model_dump_json()
         window.evaluate_js(
-            f"window.kingdom.governorUpdate('{gov_data.model_dump_json()}', '{extra_data.model_dump_json()}')"
+            f"window.kingdom.governorUpdate({json.dumps(gov_json)}, {json.dumps(extra_json)})"
         )
-        progress = int((extra_data.current_governor / extra_data.target_governor) * 100)
+        
+        # Track progress for either normal scan or city hall verification
+        if extra_data.ch_verification_mode and extra_data.ch_total_governors > 0:
+            progress = int((extra_data.ch_current_governor / extra_data.ch_total_governors) * 100)
+        else:
+            progress = int((extra_data.current_governor / extra_data.target_governor) * 100)
+            
         if progress in [25, 50, 75, 100]:
-            self.notify("Scan Progress", f"Kingdom scan is {progress}% complete")
+            pass
 
     def kingdom_state_callback(self, state: str) -> None:
         window.evaluate_js(f"window.kingdom.stateUpdate('{state}')")
         if state == "Scan finished":
-            self.notify("Scan Complete", "Kingdom scan has finished successfully", "positive")
+            pass
+        elif state == "City Hall verification complete":
+            logger.info("City Hall verification process completed successfully")
+        elif state.startswith("Checking City Hall:"):
+            logger.info(f"City Hall verification progress: {state}")
         elif "Error" in state or "Failed" in state:
-            self.notify("Scan Error", state, "negative")
+            pass
 
     def ask_confirm(self, message: str) -> bool:
         kingdomResponse.clear()
@@ -147,7 +155,6 @@ class ScanCallbackHandler:
 
     def kingdom_scan_finished(self):
         window.evaluate_js("window.kingdom.scanFinished()")
-        self.notify("Scan Complete", "Kingdom scan has finished successfully", "positive")
 
     def set_kingdom_scan_id(self, scan_id: str):
         window.evaluate_js(f"window.kingdom.setScanID('{scan_id}')")
@@ -166,7 +173,7 @@ class ScanCallbackHandler:
         progress = int((extra_data.current_page / ((extra_data.target_governor // extra_data.govs_per_page) + 1)) * 100)
         if progress in [25, 50, 75, 100]:
             scan_type = batch_type.value.capitalize()
-            self.notify("Scan Progress", f"{scan_type} scan is {progress}% complete")
+            pass
 
     def alliance_scan_batch_callback(
         self, batch_data: List[BatchData], extra_data: BatchAdditionalData
@@ -189,10 +196,10 @@ class ScanCallbackHandler:
         )
         if "finished" in msg.lower():
             scan_type = batch_type.value.capitalize()
-            self.notify("Scan Complete", f"{scan_type} scan has finished successfully", "positive")
+            pass
         elif "error" in msg.lower() or "failed" in msg.lower():
             scan_type = batch_type.value.capitalize()
-            self.notify("Scan Error", f"{scan_type} scan error: {msg}", "negative")
+            pass
 
     def alliance_state_callback(self, msg: str):
         self.batch_state_update(msg, BatchType.ALLIANCE)
@@ -213,7 +220,6 @@ class ScanCallbackHandler:
             f"window.batch.scanFinished('{BatchStatus(type=batch_type).model_dump_json()}')"
         )
         scan_type = batch_type.value.capitalize()
-        self.notify("Scan Complete", f"{scan_type} scan has finished successfully", "positive")
 
     def alliance_scan_finished(self):
         self.batch_scan_finished(BatchType.ALLIANCE)
@@ -481,124 +487,41 @@ class API:
                 pass
             case BatchType.SEED:
                 pass
-        return ""
-
-    def GetKingdomSummary(self):
-        try:
-            db = HistoricalDatabase()
-            analytics = KingdomAnalytics(db)
-            summary = analytics.get_kingdom_summary()
-            return json.dumps(summary)
-        except Exception as e:
-            print(f"Error getting kingdom summary: {str(e)}")
-            return json.dumps({
-                "activeGovernors": 0,
-                "totalAlliances": 0,
-                "avgPower": 0,
-                "powerChange": "0%",
-                "avgKillpoints": 0,
-                "kpChange": "0%",
-                "totalT4T5": 0
-            })
-
-    def GetGovernorRankings(self, metric, limit):
-        try:
-            db = HistoricalDatabase()
-            rankings = db.get_top_governors(metric=metric, limit=limit)
-            return rankings.to_json(orient='records')
-        except Exception as e:
-            print(f"Error getting governor rankings: {str(e)}")
-            return json.dumps([])
-
-    def GetAllianceStats(self):
-        try:
-            db = HistoricalDatabase()
-            stats = db.get_alliance_statistics()
-            return stats.to_json(orient='records')
-        except Exception as e:
-            print(f"Error getting alliance stats: {str(e)}")
-            return json.dumps([])
-
-    def GetKingdomTrends(self, days=30):
-        try:
-            db = HistoricalDatabase()
-            trends = db.get_kingdom_trends(days=days)
-            trends_dict = {
-                'dates': trends['scan_date'].tolist(),
-                'avgPower': trends['avg_power'].tolist(),
-                'avgKillpoints': trends['avg_killpoints'].tolist(),
-                'activeGovernors': trends['active_governors'].tolist(),
-                'totalT4T5Kills': trends['total_t4t5_kills'].tolist()
-            }
-            return json.dumps(trends_dict)
-        except Exception as e:
-            print(f"Error getting kingdom trends: {str(e)}")
-            return json.dumps({
-                'dates': [],
-                'avgPower': [],
-                'avgKillpoints': [],
-                'activeGovernors': [],
-                'totalT4T5Kills': []
-            })
-
-    def GenerateGovernorPrediction(self, governor_id, days):
-        try:
-            db = HistoricalDatabase()
-            analytics = KingdomAnalytics(db)
-            prediction = analytics.predict_governor_growth(governor_id, days)
-            if prediction:
-                return json.dumps({
-                    'dates': [d.strftime('%Y-%m-%d') for d in prediction['dates']],
-                    'historical_power': prediction['historical_power'].tolist(),
-                    'predicted_power': prediction['power_predictions'].tolist(),
-                    'historical_kp': prediction['historical_kp'].tolist(),
-                    'predicted_kp': prediction['kp_predictions'].tolist(),
-                    'daily_power_growth': prediction['daily_power_growth'],
-                    'daily_kp_growth': prediction['daily_kp_growth'],
-                    'power_r2': prediction['power_r2'],
-                    'kp_r2': prediction['kp_r2']
-                })
-            return json.dumps(None)
-        except Exception as e:
-            print(f"Error generating prediction: {str(e)}")
-            return json.dumps(None)
-
-    def GetGovernorActivityScores(self, timeframe_days: int = 30):
-        try:
-            db = HistoricalDatabase()
-            analytics = KingdomAnalytics(db)
-            activity_scores = analytics.get_activity_scores(days=timeframe_days)
-            
-            if activity_scores is not None:
-                return activity_scores.to_json(orient='records')
-            return json.dumps([])
-        except Exception as e:
-            logger.error(f"Error getting activity scores: {str(e)}")
-            return json.dumps([])
+        return ""    # Analytics functionality has been moved to the web interface in webserver.py
 
 
 def WebViewApp():
     api = API()
     global window
 
-    if environmentVars.development:
-        window = webview.create_window(
-            "Rok Scanner - Dev",
-            f"http://localhost:{environmentVars.dev_server_port}",
-            js_api=api,
-            width=1285 + 20,
-            height=740 + 40,
-        )
-    else:
-        window = webview.create_window(
-            "Rok Scanner",
-            app,  # type: ignore
-            js_api=api,
-            width=1285 + 20,
-            height=740 + 40,
-        )
+    try:
+        if environmentVars.development:
+            window = webview.create_window(
+                "Rok Scanner - Dev",
+                f"http://localhost:{environmentVars.dev_server_port}",
+                js_api=api,
+                width=1285 + 20,
+                height=755 + 40,
+            )
+        else:
+            window = webview.create_window(
+                "Rok Scanner",
+                app,  # type: ignore
+                js_api=api,
+                width=1285 + 20,
+                height=755 + 40,
+            )
 
-    webview.start(debug=True, http_server=False)
+        webview.start(debug=True, http_server=False)
+    finally:
+        if window and hasattr(window, 'destroy'):
+            try:
+                window.destroy()
+            except:
+                pass
+        
+        import time
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":

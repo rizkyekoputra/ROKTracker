@@ -54,10 +54,8 @@
       <q-splitter v-model="splitterModel" unit="px" disable>
         <template v-slot:before>
           <div class="flex-center full-height">
-            <q-tabs vertical align="center">
-              <q-route-tab name="scanner" to="/scanner" label="Scanners" />
+            <q-tabs vertical align="center">              <q-route-tab name="scanner" to="/scanner" label="Scanners" />
               <q-route-tab name="calculator" to="/calculator" label="Calculators" />
-              <q-route-tab name="analysis" to="/analysis" label="Data Analysis" />
               <q-route-tab name="settings" to="/settings" label="Settings" />
             </q-tabs>
           </div>

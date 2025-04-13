@@ -15,6 +15,7 @@ from tesserocr import PyTessBaseAPI, PSM, OEM  # type: ignore
 from typing import Callable, List
 
 from roktracker.utils.output_formats import OutputFormats
+from roktracker.utils.types.full_config import FullConfig
 
 
 def default_batch_callback(govs: List[GovernorData], extra: AdditionalData) -> None:
@@ -31,7 +32,7 @@ def default_output_handler(msg: str) -> None:
 
 
 class HonorScanner:
-    def __init__(self, port, config):
+    def __init__(self, port, config: FullConfig):
         self.run_id = generate_random_id(8)
         self.start_date = datetime.date.today()
         self.stop_scan = False
@@ -41,7 +42,8 @@ class HonorScanner:
         self.govs_per_screen = 5
         self.screens_needed = 0
 
-        self.max_random_delay = config["scan"]["timings"]["max_random"]
+        self.config = config
+        self.max_random_delay = config.scan.timings.max_random
 
         # TODO: Load paths from config
         self.root_dir = get_app_root()
@@ -55,10 +57,12 @@ class HonorScanner:
         self.state_callback = default_state_callback
         self.output_handler = default_output_handler
 
+        initialize_ocr_engines(self.tesseract_path, config)
+
         self.adb_client = AdvancedAdbClient(
             str(self.root_dir / "deps" / "platform-tools" / "adb.exe"),
             port,
-            config["general"]["emulator"],
+            config.general.emulator,
             self.root_dir / "deps" / "inputs",
         )
 
@@ -151,10 +155,10 @@ class HonorScanner:
             self.scan_times.append(end_time - start_time)
 
             additional_data = AdditionalData(
-                i,
-                amount,
-                self.govs_per_screen,
-                self.get_remaining_time(self.screens_needed - i),
+                current_page=i,
+                target_governor=amount,
+                govs_per_page=self.govs_per_screen,
+                remaining_sec=self.get_remaining_time(self.screens_needed - i),
             )
 
             self.batch_callback(governors, additional_data)
