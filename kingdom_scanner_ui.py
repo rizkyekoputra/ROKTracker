@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
     QFrame, QMessageBox, QProgressBar, QTabWidget,
     QCalendarWidget, QTimeEdit, QDialog, QGridLayout,
     QComboBox, QGroupBox, QSpacerItem, QSizePolicy,
-    QSystemTrayIcon, QListWidget, QSpinBox
+    QSystemTrayIcon, QListWidget, QSpinBox, QTableWidget, QTableWidgetItem
 )
 from PyQt6.QtGui import QIcon, QIntValidator
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QDateTime, QTime, QTimer, QSize
@@ -797,7 +797,7 @@ class AnalyticsTab(QWidget):
         self.kp_layout = kp_layout
         self.charts_tabs.addTab(kp_tab, "Kill Points Analysis")
         
-        # T4/T5 kills trend tab remains the same
+        # T4/T5 kills trend tab
         kills_tab = QWidget()
         kills_layout = QVBoxLayout()
         kills_tab.setLayout(kills_layout)
@@ -805,7 +805,7 @@ class AnalyticsTab(QWidget):
         self.kills_layout = kills_layout
         self.charts_tabs.addTab(kills_tab, "T4/T5 Kills")
         
-        # Alliance distribution tab remains the same
+        # Alliance distribution tab
         alliance_tab = QWidget()
         alliance_layout = QVBoxLayout()
         alliance_tab.setLayout(alliance_layout)
@@ -822,38 +822,21 @@ class AnalyticsTab(QWidget):
         
         analysis_tabs.addTab(kingdom_tab, "Kingdom Overview")
         
-        # Governor Comparison Tab - Enhanced layout
+        # Governor Comparison Tab
         comparison_tab = QWidget()
-        self.comparison_layout = QVBoxLayout()
-        comparison_tab.setLayout(self.comparison_layout)
+        comparison_layout = QVBoxLayout()
+        comparison_tab.setLayout(comparison_layout)
         
-        # Governor selection in an enhanced group box
-        selection_group = QGroupBox("Governor Selection")
-        selection_group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #cccccc;
-                border-radius: 6px;
-                margin-top: 12px;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-        """)
-        selection_layout = QVBoxLayout()
-        selection_group.setLayout(selection_layout)
+        # Group box for governor selection
+        gov_group = QGroupBox("Governor Selection")
+        gov_layout = QVBoxLayout()
+        gov_group.setLayout(gov_layout)
         
-        # Input area with horizontal layout and better spacing
-        input_area = QHBoxLayout()
-        input_area.setSpacing(10)
-        
-        self.gov_input = QLineEdit()
-        self.gov_input.setPlaceholderText("Enter Governor ID")
-        self.gov_input.setMinimumHeight(35)
-        self.gov_input.setStyleSheet("""
+        # Governor selection UI
+        gov_input = QLineEdit()
+        gov_input.setPlaceholderText("Enter Governor ID")
+        gov_input.setMinimumHeight(35)
+        gov_input.setStyleSheet("""
             QLineEdit {
                 padding: 5px 10px;
                 border: 1px solid #cccccc;
@@ -864,80 +847,31 @@ class AnalyticsTab(QWidget):
             }
         """)
         
-        add_gov_btn = QPushButton("Add Governor")
-        add_gov_btn.setMinimumHeight(35)
-        add_gov_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2060c0;
-                color: white;
-                border-radius: 4px;
-                padding: 6px 15px;
-            }
-            QPushButton:hover {
-                background-color: #1a4b99;
-            }
-            QPushButton:pressed {
-                background-color: #154282;
-            }
-        """)
-        add_gov_btn.clicked.connect(self.add_governor_to_comparison)
-        
-        input_area.addWidget(self.gov_input, 3)
-        input_area.addWidget(add_gov_btn, 1)
-        selection_layout.addLayout(input_area)
-        
-        # List of added governors with better styling
-        self.gov_list = QListWidget()
-        self.gov_list.setMinimumHeight(150)
-        self.gov_list.setStyleSheet("""
-            QListWidget {
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                background-color: white;
-                padding: 5px;
-            }
-            QListWidget::item {
-                padding: 5px;
-                border-bottom: 1px solid #eeeeee;
-            }
-            QListWidget::item:selected {
-                background-color: #e6f0ff;
-                color: #2060c0;
-            }
-        """)
-        selection_layout.addWidget(self.gov_list)
-        
-        # Control buttons with improved layout and styling
+        # Add and Remove buttons in horizontal layout
         button_layout = QHBoxLayout()
-        button_layout.setSpacing(10)
+        add_btn = QPushButton("Add Governor")
+        add_btn.clicked.connect(lambda: self.add_governor_to_comparison())
+        add_btn.setMinimumHeight(35)
+        remove_btn = QPushButton("Remove Selected")
+        remove_btn.clicked.connect(self.remove_governor_from_comparison)
+        remove_btn.setMinimumHeight(35)
+        clear_btn = QPushButton("Clear All")
+        clear_btn.clicked.connect(self.clear_comparison_list)
+        clear_btn.setMinimumHeight(35)
         
-        control_button_style = """
-            QPushButton {
-                background-color: #f5f5f5;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-                padding: 6px 15px;
-                color: #333333;
-            }
-            QPushButton:hover {
-                background-color: #e6e6e6;
-                border-color: #999999;
-            }
-            QPushButton:pressed {
-                background-color: #d9d9d9;
-            }
-        """
+        button_layout.addWidget(add_btn)
+        button_layout.addWidget(remove_btn)
+        button_layout.addWidget(clear_btn)
         
-        remove_gov_btn = QPushButton("Remove Selected")
-        remove_gov_btn.setMinimumHeight(35)
-        remove_gov_btn.setStyleSheet(control_button_style)
-        remove_gov_btn.clicked.connect(self.remove_governor_from_comparison)
+        # List widget for selected governors
+        self.gov_list = QListWidget()
+        self.gov_list.setMinimumHeight(100)
         
-        clear_gov_btn = QPushButton("Clear All")
-        clear_gov_btn.setMinimumHeight(35)
-        clear_gov_btn.setStyleSheet(control_button_style)
-        clear_gov_btn.clicked.connect(self.clear_comparison_list)
+        gov_layout.addWidget(gov_input)
+        gov_layout.addLayout(button_layout)
+        gov_layout.addWidget(self.gov_list)
         
+        # Compare button with better styling
         compare_btn = QPushButton("Compare Governors")
         compare_btn.setMinimumHeight(35)
         compare_btn.setStyleSheet("""
@@ -945,8 +879,7 @@ class AnalyticsTab(QWidget):
                 background-color: #2060c0;
                 color: white;
                 border-radius: 4px;
-                padding: 6px 15px;
-                font-weight: bold;
+                padding: 6px;
             }
             QPushButton:hover {
                 background-color: #1a4b99;
@@ -956,129 +889,15 @@ class AnalyticsTab(QWidget):
             }
         """)
         compare_btn.clicked.connect(self.update_comparison)
+        gov_layout.addWidget(compare_btn)
         
-        button_layout.addWidget(remove_gov_btn)
-        button_layout.addWidget(clear_gov_btn)
-        button_layout.addWidget(compare_btn)
-        selection_layout.addLayout(button_layout)
+        comparison_layout.addWidget(gov_group)
         
-        self.comparison_layout.addWidget(selection_group)
+        # Layout for comparison results
+        self.comparison_results = QVBoxLayout()
+        comparison_layout.addLayout(self.comparison_results)
         
-        # Results area
-        self.comparison_result_label = QLabel("Add governors and click Compare to see comparison")
-        self.comparison_result_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.comparison_result_label.setStyleSheet("color: #666666; padding: 15px;")
-        self.comparison_layout.addWidget(self.comparison_result_label)
-        
-        analysis_tabs.addTab(comparison_tab, "Governor Comparison")
-
-        # Predictive Analysis Tab - Enhanced layout
-        prediction_tab = QWidget()
-        self.prediction_layout = QVBoxLayout()
-        prediction_tab.setLayout(self.prediction_layout)
-        
-        # Enhanced prediction input group
-        pred_group = QGroupBox("Prediction Settings")
-        pred_group.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #cccccc;
-                border-radius: 6px;
-                margin-top: 12px;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-            }
-        """)
-        pred_layout = QVBoxLayout()
-        pred_group.setLayout(pred_layout)
-        
-        # Input area with better organization
-        input_grid = QGridLayout()
-        input_grid.setSpacing(10)
-        
-        # Governor ID input with label
-        gov_id_label = QLabel("Governor ID:")
-        gov_id_label.setStyleSheet("font-weight: normal;")
-        self.pred_gov_input = QLineEdit()
-        self.pred_gov_input.setPlaceholderText("Enter Governor ID")
-        self.pred_gov_input.setMinimumHeight(35)
-        self.pred_gov_input.setStyleSheet("""
-            QLineEdit {
-                padding: 5px 10px;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-            }
-            QLineEdit:focus {
-                border: 1px solid #2060c0;
-            }
-        """)
-        
-        # Prediction period with label
-        period_label = QLabel("Prediction Period:")
-        period_label.setStyleSheet("font-weight: normal;")
-        self.days_spinbox = QSpinBox()
-        self.days_spinbox.setRange(7, 90)
-        self.days_spinbox.setValue(30)
-        self.days_spinbox.setPrefix("Predict ")
-        self.days_spinbox.setSuffix(" days")
-        self.days_spinbox.setMinimumHeight(35)
-        self.days_spinbox.setStyleSheet("""
-            QSpinBox {
-                padding: 5px 10px;
-                border: 1px solid #cccccc;
-                border-radius: 4px;
-            }
-            QSpinBox:focus {
-                border: 1px solid #2060c0;
-            }
-        """)
-        
-        input_grid.addWidget(gov_id_label, 0, 0)
-        input_grid.addWidget(self.pred_gov_input, 0, 1)
-        input_grid.addWidget(period_label, 1, 0)
-        input_grid.addWidget(self.days_spinbox, 1, 1)
-        
-        pred_layout.addLayout(input_grid)
-        
-        # Generate prediction button
-        predict_btn = QPushButton("Generate Prediction")
-        predict_btn.setMinimumHeight(35)
-        predict_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2060c0;
-                color: white;
-                border-radius: 4px;
-                padding: 6px 15px;
-                font-weight: bold;
-                margin-top: 10px;
-            }
-            QPushButton:hover {
-                background-color: #1a4b99;
-            }
-            QPushButton:pressed {
-                background-color: #154282;
-            }
-        """)
-        predict_btn.clicked.connect(self.update_prediction)
-        pred_layout.addWidget(predict_btn)
-        
-        self.prediction_layout.addWidget(pred_group)
-        
-        # Enhanced instruction label
-        instruction_label = QLabel("Enter a governor ID and select prediction period to generate forecast")
-        instruction_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        instruction_label.setStyleSheet("""
-            color: #666666;
-            padding: 15px;
-            font-style: italic;
-        """)
-        self.prediction_layout.addWidget(instruction_label)
-        
-        analysis_tabs.addTab(prediction_tab, "Predictive Analysis")
+        analysis_tabs.addTab(comparison_tab, "Compare Governors")
         
         # Add the analysis tabs to the main layout
         main_layout.addWidget(analysis_tabs)
@@ -1102,31 +921,37 @@ class AnalyticsTab(QWidget):
         
         # Initialize analytics
         self.refresh_analytics()
-
+        
     def clear_comparison_list(self):
         self.gov_list.clear()
-        if hasattr(self, 'comparison_canvas'):
-            self.comparison_canvas.setParent(None)
-            delattr(self, 'comparison_canvas')
-
+        # Clear any existing comparison results
+        while self.comparison_results.count():
+            item = self.comparison_results.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+    
     def add_governor_to_comparison(self):
-        gov_id = self.gov_input.text().strip()
-        # Create a list of existing IDs
+        input_field = self.findChild(QLineEdit)
+        if input_field is None:
+            return
+        text = input_field.text().strip()
+        # Collect existing governor IDs with null check
         existing_ids = []
         for i in range(self.gov_list.count()):
             item = self.gov_list.item(i)
             if item is not None:
                 existing_ids.append(item.text())
         
-        if gov_id and gov_id not in existing_ids:
-            self.gov_list.addItem(gov_id)
-            self.gov_input.clear()
-
+        if text and text not in existing_ids:
+            self.gov_list.addItem(text)
+            input_field.clear()
+    
     def remove_governor_from_comparison(self):
-        current_item = self.gov_list.currentItem()
-        if current_item is not None:
-            self.gov_list.takeItem(self.gov_list.row(current_item))
-
+        for item in self.gov_list.selectedItems():
+            self.gov_list.takeItem(self.gov_list.row(item))
+    
     def update_comparison(self):
         if self.gov_list.count() < 2:
             QMessageBox.warning(self, "Not Enough Governors", 
@@ -1158,94 +983,43 @@ class AnalyticsTab(QWidget):
                                   "No comparison data available for the selected governors.")
                 return
             
-            # Create results widget to show table of comparisons
-            results_group = QGroupBox("Comparison Results")
-            results_layout = QGridLayout()
-            results_group.setLayout(results_layout)
-            
-            # Add headers
-            headers = ['Name', 'Alliance', 'Current Power', 'Daily Growth', 'Predicted Growth']
-            for i, header in enumerate(headers):
-                label = QLabel(header)
-                label.setStyleSheet("font-weight: bold;")
-                results_layout.addWidget(label, 0, i)
-            
-            # Add data rows
-            for idx, (_, gov_data) in enumerate(df.iterrows(), start=1):
-                results_layout.addWidget(QLabel(str(gov_data.get('name', ''))), idx, 0)
-                results_layout.addWidget(QLabel(str(gov_data.get('alliance', '') or '')), idx, 1)
-                results_layout.addWidget(QLabel(f"{gov_data.get('current_power', 0)/1_000_000:.1f}M"), idx, 2)
-                results_layout.addWidget(QLabel(f"{gov_data.get('daily_power_growth', 0)/1_000_000:+.2f}M/day"), idx, 3)
-                
-                predicted_growth = gov_data.get('predicted_power_growth')
-                power_r2 = gov_data.get('power_r2')
-                if predicted_growth is not None and power_r2 is not None:
-                    predicted = f"{predicted_growth/1_000_000:+.2f}M/day (R²={power_r2:.2f})"
-                else:
-                    predicted = "Insufficient data"
-                results_layout.addWidget(QLabel(predicted), idx, 4)
-            
             # Clear previous results
-            while self.comparison_layout.count() > 1:
-                item = self.comparison_layout.takeAt(1)
+            while self.comparison_results.count():
+                item = self.comparison_results.takeAt(0)
                 widget = item.widget() if item is not None else None
                 if widget is not None:
                     widget.setParent(None)
                     widget.deleteLater()
             
-            # Add new results
-            self.comparison_canvas = canvas
-            self.comparison_layout.addWidget(self.comparison_canvas)
-            self.comparison_layout.addWidget(results_group)
+            # Add new comparison plot
+            self.comparison_results.addWidget(canvas)
+            
+            # Create table widget for comparison data
+            table = QTableWidget()
+            table.setColumnCount(7)
+            table.setHorizontalHeaderLabels([
+                'Name', 'Alliance', 'Current Power', 'Power Growth/Day', 
+                'Current KP', 'KP Growth/Day', 'Days Tracked'
+            ])
+            table.setRowCount(len(df))
+            
+            # Format numbers for better readability
+            for row_idx, (i, row) in enumerate(df.iterrows()):
+                table.setItem(row_idx, 0, QTableWidgetItem(str(row['name'])))
+                table.setItem(row_idx, 1, QTableWidgetItem(str(row['alliance'])))
+                table.setItem(row_idx, 2, QTableWidgetItem(f"{row['current_power']:,}"))
+                table.setItem(row_idx, 3, QTableWidgetItem(f"{row['daily_power_growth']:,}"))
+                table.setItem(row_idx, 4, QTableWidgetItem(f"{row['current_kp']:,}"))
+                table.setItem(row_idx, 5, QTableWidgetItem(f"{row['daily_kp_growth']:,}"))
+                table.setItem(row_idx, 6, QTableWidgetItem(str(row['days_tracked'])))
+            
+            table.resizeColumnsToContents()
+            table.setMinimumHeight(200)
+            
+            self.comparison_results.addWidget(table)
             
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to create comparison: {str(e)}")
-            return
-
-    def update_prediction(self):
-        gov_id = self.pred_gov_input.text().strip()
-        if not gov_id:
-            QMessageBox.warning(self, "No Governor Selected", 
-                              "Please enter a governor ID first.")
-            return
-            
-        days = self.days_spinbox.value()
-        
-        try:
-            # Create prediction plot
-            canvas = self.analytics.create_governor_prediction_plot(gov_id, days)
-            
-            if canvas is None:
-                QMessageBox.warning(self, "Insufficient Data", 
-                                  "Need at least 3 data points to generate predictions.")
-                return
-                
-            # Clear previous results if they exist
-            while self.prediction_layout.count() > 2:
-                item = self.prediction_layout.takeAt(2)
-                widget = item.widget() if item is not None else None
-                if widget is not None:
-                    widget.setParent(None)
-                    widget.deleteLater()
-            
-            # Add new prediction plot
-            self.prediction_canvas = canvas
-            self.prediction_layout.addWidget(self.prediction_canvas)
-            
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to create prediction: {str(e)}")
-
-    def clear_layout(self, layout):
-        """Safely clear all widgets from a layout"""
-        if layout is not None:
-            while layout.count():
-                item = layout.takeAt(0)
-                widget = item.widget() if item is not None else None
-                if widget is not None:
-                    widget.setParent(None)
-                    widget.deleteLater()
-                elif item.layout() is not None:
-                    self.clear_layout(item.layout())
 
     def refresh_analytics(self):
         """Refresh all analytics displays with advanced analysis"""
@@ -1303,21 +1077,20 @@ class AnalyticsTab(QWidget):
             QMessageBox.information(self, "Success", f"Kingdom report exported to:\n{filename}")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to export kingdom report:\n{str(e)}")
-    
+
     def export_governor_report(self):
-        # Get selected governors from the comparison tab
-        governor_ids = []
-        for i in range(self.gov_list.count()):
-            item = self.gov_list.item(i)
-            if item is not None:
-                governor_ids.append(item.text())
-                
-        if not governor_ids:
+        if self.gov_list.count() < 1:
             QMessageBox.warning(self, "No Governors Selected", 
-                              "Please add governors to the comparison list first")
+                              "Please add at least one governor first.")
             return
             
         try:
+            governor_ids = []
+            for i in range(self.gov_list.count()):
+                item = self.gov_list.item(i)
+                if item is not None:
+                    governor_ids.append(item.text())
+            
             output_dir = Path(get_app_root()) / "reports"
             output_dir.mkdir(exist_ok=True)
             filename = self.exporter.export_governor_report(governor_ids, output_dir)

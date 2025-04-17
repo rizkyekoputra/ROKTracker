@@ -5,6 +5,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from datetime import datetime, timedelta
+from pathlib import Path
 from scipy import stats
 from scipy.signal import savgol_filter
 from statsmodels.tsa.seasonal import seasonal_decompose
@@ -144,14 +145,18 @@ class KingdomAnalytics:
         power_growth = latest['power'] - first['power']
         kp_growth = latest['killpoints'] - first['killpoints']
         days = (pd.to_datetime(latest['scan_date']) - pd.to_datetime(first['scan_date'])).days
+
+        # Handle division by zero if days is 0
+        daily_power_growth_str = f"{(power_growth/days)/1_000_000:.2f}M" if days > 0 else "0.00M"
+        daily_kp_growth_str = f"{(kp_growth/days)/1_000_000:.2f}M" if days > 0 else "0.00M"
         
         return {
             'name': latest['name'],
             'days_tracked': days,
             'power_growth': f"{power_growth/1_000_000:+.1f}M",
-            'daily_power_growth': f"{(power_growth/days)/1_000_000:.2f}M",
+            'daily_power_growth': daily_power_growth_str,
             'kp_growth': f"{kp_growth/1_000_000:+.1f}M",
-            'daily_kp_growth': f"{(kp_growth/days)/1_000_000:.2f}M",
+            'daily_kp_growth': daily_kp_growth_str
         }
 
     def create_governor_comparison_plot(self, governor_ids):
@@ -187,81 +192,6 @@ class KingdomAnalytics:
         fig.tight_layout()
         return FigureCanvasQTAgg(fig)
 
-    def predict_governor_growth(self, governor_id, days_to_predict=30):
-        """Predicts future power and kill points growth using linear regression"""
-        df = self.db.get_governor_history(governor_id)
-        if len(df) < 3:  # Need at least 3 points for meaningful prediction
-            return None
-            
-        df['date_num'] = (pd.to_datetime(df['scan_date']) - pd.to_datetime(df['scan_date'].iloc[0])).dt.total_seconds()
-        
-        # Convert to numpy arrays and ensure float type
-        x = df['date_num'].to_numpy(dtype=np.float64)
-        y_power = df['power'].to_numpy(dtype=np.float64)
-        y_kp = df['killpoints'].to_numpy(dtype=np.float64)
-        
-        # Perform linear regression with explicit tuple unpacking
-        power_slope, power_intercept, power_r, _, _ = np.array(stats.linregress(x, y_power), dtype=np.float64)
-        kp_slope, kp_intercept, kp_r, _, _ = np.array(stats.linregress(x, y_kp), dtype=np.float64)
-        
-        # Generate future dates
-        last_date = pd.to_datetime(df['scan_date'].iloc[-1])
-        future_dates = pd.date_range(last_date, periods=days_to_predict+1, freq='D')[1:]
-        future_seconds = np.array((future_dates - pd.to_datetime(df['scan_date'].iloc[0])).total_seconds(), dtype=np.float64)
-        
-        # Calculate predictions using numpy operations
-        power_pred = power_slope * future_seconds + power_intercept
-        kp_pred = kp_slope * future_seconds + kp_intercept
-        
-        return {
-            'dates': future_dates,
-            'power_predictions': power_pred,
-            'kp_predictions': kp_pred,
-            'power_r2': power_r ** 2,
-            'kp_r2': kp_r ** 2,
-            'daily_power_growth': power_slope * 86400 / 1_000_000,  # slope * seconds_per_day
-            'daily_kp_growth': kp_slope * 86400 / 1_000_000  # slope * seconds_per_day
-        }
-
-    def create_governor_prediction_plot(self, governor_id, days_to_predict=30):
-        """Creates plots showing historical data and future predictions"""
-        df = self.db.get_governor_history(governor_id)
-        predictions = self.predict_governor_growth(governor_id, days_to_predict)
-        
-        if predictions is None:
-            return None
-            
-        fig = Figure(figsize=(12, 6))
-        power_ax = fig.add_subplot(121)
-        kp_ax = fig.add_subplot(122)
-        
-        # Plot historical data
-        dates = pd.to_datetime(df['scan_date'])
-        power_ax.plot(dates, df['power'] / 1_000_000, 'o-', label='Historical', color='blue')
-        kp_ax.plot(dates, df['killpoints'] / 1_000_000, 'o-', label='Historical', color='blue')
-        
-        # Plot predictions
-        power_ax.plot(predictions['dates'], predictions['power_predictions'] / 1_000_000, '--', 
-                     label=f'Predicted (R² = {predictions["power_r2"]:.3f})', color='red')
-        kp_ax.plot(predictions['dates'], predictions['kp_predictions'] / 1_000_000, '--',
-                  label=f'Predicted (R² = {predictions["kp_r2"]:.3f})', color='red')
-        
-        power_ax.set_title(f'Power Prediction\nGrowth: {predictions["daily_power_growth"]:.2f}M/day')
-        power_ax.set_xlabel('Date')
-        power_ax.set_ylabel('Power (Million)')
-        power_ax.grid(True)
-        power_ax.legend()
-        
-        kp_ax.set_title(f'Kill Points Prediction\nGrowth: {predictions["daily_kp_growth"]:.2f}M/day')
-        kp_ax.set_xlabel('Date')
-        kp_ax.set_ylabel('Kill Points (Million)')
-        kp_ax.grid(True)
-        kp_ax.legend()
-        
-        fig.autofmt_xdate()
-        fig.tight_layout()
-        return FigureCanvasQTAgg(fig)
-
     def compare_governors(self, governor_ids):
         """Returns a detailed comparison of multiple governors"""
         comparisons = []
@@ -277,11 +207,9 @@ class KingdomAnalytics:
             
             if days == 0:  # Avoid division by zero
                 continue
-                
+            
             power_growth = latest['power'] - first['power']
             kp_growth = latest['killpoints'] - first['killpoints']
-            
-            predictions = self.predict_governor_growth(gov_id) if len(df) >= 3 else None
             
             comparisons.append({
                 'id': gov_id,
@@ -293,11 +221,7 @@ class KingdomAnalytics:
                 'current_kp': latest['killpoints'],
                 'kp_growth': kp_growth,
                 'daily_kp_growth': kp_growth / days,
-                'days_tracked': days,
-                'predicted_power_growth': predictions['daily_power_growth'] * 1_000_000 if predictions else None,
-                'predicted_kp_growth': predictions['daily_kp_growth'] * 1_000_000 if predictions else None,
-                'power_r2': predictions['power_r2'] if predictions else None,
-                'kp_r2': predictions['kp_r2'] if predictions else None
+                'days_tracked': days
             })
             
         return pd.DataFrame(comparisons)
@@ -640,10 +564,6 @@ class KingdomAnalytics:
         Calculate activity scores for governors based on multiple metrics using configured weights
         """
         try:
-            # Get the current config for weights
-            config = load_config()
-            weights = config.scan.activity_weights
-            
             # Get historical data for the specified timeframe
             end_date = datetime.now()
             start_date = end_date - timedelta(days=days)
@@ -694,29 +614,130 @@ class KingdomAnalytics:
                     resource_stats['rss_assistance']['mean'] / resource_stats['rss_assistance']['max'].clip(lower=1)
                 ) / 2
                 
-                # Apply weights from config
-                activity_scores['activity_score'] = (
-                    activity_scores['power_score'] * weights.power_score +
-                    activity_scores['kp_score'] * weights.kp_score +
-                    activity_scores['help_score'] * weights.help_score +
-                    activity_scores['resource_score'] * weights.rss_score
-                )
+                # Calculate final activity score as simple average
+                activity_scores['activity_score'] = activity_scores[['power_score', 'kp_score', 'help_score', 'resource_score']].mean(axis=1)
                 
-                # Add governor names and alliance info
-                latest_data = governor_data.groupby('governor_id').last()
-                activity_scores['name'] = latest_data['name']
-                activity_scores['alliance'] = latest_data['alliance']
-                
-                # Sort by activity score
-                activity_scores = activity_scores.sort_values('activity_score', ascending=False)
-                
-                logger.info(f"Calculated activity scores for {len(activity_scores)} governors")
                 return activity_scores
                 
-            except Exception as e:
-                logger.error(f"Error calculating activity scores: {str(e)}")
-                return pd.DataFrame()
+            finally:
+                conn.close()
                 
         except Exception as e:
             logger.error(f"Error in get_activity_scores: {str(e)}")
             return pd.DataFrame()
+
+    def compare_scans(self, start_scan_path: str, end_scan_path: str) -> dict:
+        """Compare two kingdom scans and return the differences."""
+        try:
+            # Get the scan IDs from filenames
+            start_scan_id = Path(start_scan_path).stem.split('-')[-1].strip('[]')
+            end_scan_id = Path(end_scan_path).stem.split('-')[-1].strip('[]')
+            logger.info(f"Comparing scans: Start ID='{start_scan_id}', End ID='{end_scan_id}'")
+            logger.info(f"Start path: {start_scan_path}, End path: {end_scan_path}")
+
+            # Get data for both scans from database
+            query = """
+                WITH scan_data AS (
+                    SELECT 
+                        g.*,
+                        s.scan_date
+                    FROM governor_data g
+                    JOIN scans s ON g.scan_id = s.scan_id
+                    WHERE g.scan_id IN (?, ?)
+                )
+                SELECT *
+                FROM scan_data
+            """
+            conn = self.db.pool.get_connection()
+            df = pd.read_sql_query(query, conn, params=(start_scan_id, end_scan_id))
+            logger.info(f"Database query returned {len(df)} rows for scan IDs {start_scan_id} and {end_scan_id}")
+
+            if df.empty:
+                logger.error(f"No data found for scan IDs {start_scan_id} or {end_scan_id}")
+                raise ValueError("No data found for one or both scans")
+
+            # Split data into start and end scans
+            start_data = df[df['scan_id'] == start_scan_id]
+            end_data = df[df['scan_id'] == end_scan_id]
+            logger.info(f"Start data shape: {start_data.shape}, End data shape: {end_data.shape}")
+
+            # Calculate total changes
+            total_power_change = end_data['power'].sum() - start_data['power'].sum()
+            avg_power_change = end_data['power'].mean() - start_data['power'].mean()
+            total_kills_change = end_data['killpoints'].sum() - start_data['killpoints'].sum()
+            avg_kills_change = end_data['killpoints'].mean() - start_data['killpoints'].mean()
+            
+            # Safely handle T4/T5 kills calculation
+            end_t4t5 = (end_data['t4_kills'].fillna(0) + end_data['t5_kills'].fillna(0)).sum()
+            start_t4t5 = (start_data['t4_kills'].fillna(0) + start_data['t5_kills'].fillna(0)).sum()
+            total_t4t5_change = end_t4t5 - start_t4t5
+            
+            total_deads_change = end_data['dead'].fillna(0).sum() - start_data['dead'].fillna(0).sum()
+
+            # Calculate alliance changes
+            alliance_changes = []
+            all_alliances = pd.concat([start_data['alliance'], end_data['alliance']]).unique()
+            
+            for alliance in all_alliances:
+                if pd.isna(alliance):
+                    continue
+                    
+                start_alliance = start_data[start_data['alliance'] == alliance]
+                end_alliance = end_data[end_data['alliance'] == alliance]
+                
+                alliance_changes.append({
+                    'alliance': alliance,
+                    'powerChange': int(end_alliance['power'].sum() - start_alliance['power'].sum()),
+                    'killsChange': int(end_alliance['killpoints'].sum() - start_alliance['killpoints'].sum()),
+                    'endMembers': len(end_alliance),
+                    'memberChange': len(end_alliance) - len(start_alliance)
+                })
+
+            # Sort alliance changes by power change
+            alliance_changes.sort(key=lambda x: abs(x['powerChange']), reverse=True)
+
+            # Calculate individual changes by iterating over Series values
+            governor_changes = []
+            all_governors = pd.concat([start_data['governor_id'], end_data['governor_id']]).unique()
+            
+            for gov_id in all_governors:
+                start_gov = start_data[start_data['governor_id'] == gov_id]
+                end_gov = end_data[end_data['governor_id'] == gov_id]
+                
+                if not end_gov.empty:
+                    gov_name = end_gov.iloc[0]['name']
+                    gov_alliance = end_gov.iloc[0]['alliance']
+                    
+                    # Calculate changes safely
+                    if not start_gov.empty:
+                        power_change = int(end_gov.iloc[0]['power'] - start_gov.iloc[0]['power'])
+                        kills_change = int(end_gov.iloc[0]['killpoints'] - start_gov.iloc[0]['killpoints'])
+                    else:
+                        power_change = int(end_gov.iloc[0]['power'])
+                        kills_change = int(end_gov.iloc[0]['killpoints'])
+                    
+                    governor_changes.append({
+                        'name': gov_name,
+                        'alliance': gov_alliance,
+                        'powerChange': power_change,
+                        'killsChange': kills_change
+                    })
+
+            # Sort governor changes by absolute power change
+            governor_changes.sort(key=lambda x: abs(x['powerChange']), reverse=True)
+            logger.info(f"Comparison successful for scans {start_scan_id} and {end_scan_id}")
+
+            return {
+                'total_power_change': int(total_power_change),
+                'avg_power_change': int(avg_power_change),
+                'total_kills_change': int(total_kills_change),
+                'avg_kills_change': int(avg_kills_change),
+                'total_t4t5_change': int(total_t4t5_change),
+                'total_deads_change': int(total_deads_change),
+                'alliance_changes': alliance_changes[:10],  # Top 10 alliances
+                'individual_changes': governor_changes[:50]  # Top 50 individuals
+            }
+            
+        except Exception as e:
+            logger.error(f"Error comparing scans {start_scan_id} and {end_scan_id}: {str(e)}", exc_info=True)
+            raise

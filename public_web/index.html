@@ -90,40 +90,107 @@
                 </div>
             </div>
 
-        </div>
-
-        <div id="kvk" class="mt-4">
+        </div>        <div id="kvk" class="mt-4">
             <h2>KvK Statistics</h2>
             <div class="row mb-4">
-                <div class="col-md-6">
-                    <div class="card">
+                <div class="col-12">
+                    <div class="card mb-4">
                         <div class="card-body">
-                            <h5 class="card-title">Current KvK Performance</h5>
-                            <div class="chart-container" style="height: 300px;">
-                                <canvas id="kvkChart"></canvas>
+                            <div class="d-flex align-items-end mb-4 gap-3">
+                                <div class="flex-grow-1">
+                                    <label for="startScan" class="form-label">Start Scan</label>
+                                    <select class="form-select" id="startScan">
+                                        <option value="">Select start scan...</option>
+                                    </select>
+                                    <small class="text-muted">Earlier scan date</small>
+                                </div>
+                                <div class="flex-grow-1">
+                                    <label for="endScan" class="form-label">End Scan</label>
+                                    <select class="form-select" id="endScan">
+                                        <option value="">Select end scan...</option>
+                                    </select>
+                                    <small class="text-muted">Later scan date</small>
+                                </div>
+                                <div style="width: 200px;">
+                                    <button class="btn btn-primary w-100" id="compareScans">Compare</button>
+                                </div>
+                            </div>
+                            <div id="kvkComparisonResults" style="display: none;">
+                                <div class="row mb-4">
+                                    <div class="col-md-3">
+                                        <div class="card">
+                                            <div class="card-body text-center">
+                                                <h6 class="card-subtitle mb-2 text-muted">Power Change</h6>
+                                                <h4 id="totalPowerChange">-</h4>
+                                                <small id="avgPowerChange" class="text-muted">-</small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="card">
+                                            <div class="card-body text-center">
+                                                <h6 class="card-subtitle mb-2 text-muted">Kill Points Change</h6>
+                                                <h4 id="totalKillsChange">-</h4>
+                                                <small id="avgKillsChange" class="text-muted">-</small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="card">
+                                            <div class="card-body text-center">
+                                                <h6 class="card-subtitle mb-2 text-muted">T4/T5 Kills Change</h6>
+                                                <h4 id="totalT4T5Change">-</h4>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="card">
+                                            <div class="card-body text-center">
+                                                <h6 class="card-subtitle mb-2 text-muted">Dead Troops Change</h6>
+                                                <h4 id="totalDeadsChange">-</h4>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <h5>Top Alliance Changes</h5>
+                                        <div class="table-responsive">
+                                            <table class="table table-sm">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Alliance</th>
+                                                        <th>Power Change</th>
+                                                        <th>Kills Change</th>
+                                                        <th>Members</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody id="allianceChangesTable"></tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <h5>Top Individual Changes</h5>
+                                        <div class="table-responsive">
+                                            <table class="table table-sm">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Name</th>
+                                                        <th>Alliance</th>
+                                                        <th>Power Change</th>
+                                                        <th>Kills Change</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody id="individualChangesTable"></tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
-                <div class="col-md-6">
-                    <div class="card">
-                        <div class="card-body">
-                            <h5 class="card-title">Pass Status</h5>
-                            <div class="table-responsive">
-                                <table class="table" id="passTable">
-                                    <thead>
-                                        <tr>
-                                            <th>Pass</th>
-                                            <th>Status</th>
-                                            <th>Control</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody></tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            </div>
             </div>
         </div>
 
@@ -180,11 +247,9 @@
                     </div>
                 </div>
             </div>
-        </div>
-
-        <!-- Rankings and Stats -->
+        </div>        <!-- Rankings and Stats -->
         <div class="row" id="rankings">
-            <div class="col-md-6">
+            <div class="col-12">
                 <div class="card mb-4">
                     <div class="card-body">
                         <div class="d-flex justify-content-between align-items-center mb-3">
@@ -214,12 +279,9 @@
                                         <th>ID</th>
                                         <th>Power</th>
                                         <th>Kill Points</th>
-                                        <th>T4/T5 Kills</th>
-                                        <th>Dead Troops</th>
+                                        <th>T4/T5 Kills</th>                                        <th>Dead Troops</th>
                                         <th>Helps</th>
                                         <th>Alliance</th>
-                                        <th>30d Growth</th>
-                                        <th>Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody></tbody>
@@ -231,28 +293,6 @@
                                     <button class="btn btn-outline-primary" id="nextPage" disabled>Next</button>
                                 </div>
                             </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-6">
-                <div class="card mb-4">
-                    <div class="card-body">
-                        <h5 class="card-title">Top Alliances</h5>
-                        <div class="table-responsive">
-                            <table class="table table-hover" id="alliancesTable">
-                                <thead>
-                                    <tr>
-                                        <th>Alliance</th>
-                                        <th>Members</th>
-                                        <th>Total Power</th>
-                                        <th>Avg Power</th>
-                                        <th>Avg KP</th>
-                                        <th>T4/T5 Kills</th>
-                                    </tr>
-                                </thead>
-                                <tbody></tbody>
-                            </table>
                         </div>
                     </div>
                 </div>
@@ -292,26 +332,6 @@
                 </div>
             </div>
         </div>
-    </div>
-
-    <!-- Governor Prediction Modal -->
-    <div class="modal fade" id="predictionModal" tabindex="-1">
-        <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Governor Growth Prediction</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <div class="chart-container" style="height: 400px;">
-                        <canvas id="predictionChart"></canvas>
-                    </div>
-                    <div id="predictionStats" class="mt-3 text-center"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script src="app.js"></script>
+    </div>    <script src="app.js"></script>
 </body>
 </html>

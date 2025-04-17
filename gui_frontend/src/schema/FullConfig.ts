@@ -27,12 +27,6 @@ export const FullConfigSchema = z.object({
       csv: z.boolean().default(false),
       jsonl: z.boolean().default(false),
     }),
-    activity_weights: z.object({
-      power_score: z.number().min(0).max(1).default(0.25),
-      kp_score: z.number().min(0).max(1).default(0.35),
-      help_score: z.number().min(0).max(1).default(0.25),
-      rss_score: z.number().min(0).max(1).default(0.15),
-    }),
   }),
   general: z.object({
     emulator: z.string().default("bluestacks"),

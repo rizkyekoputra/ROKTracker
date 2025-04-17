@@ -61,7 +61,7 @@
                     <q-toggle v-model="configStore.config.scan.advanced_scroll" label="Advanced Scroll" />
                   </q-item-section>
                 </q-item>
-                <q-item tag="label">
+                <q-item>
                   <q-item-section>
                     <q-toggle v-model="configStore.config.scan.track_inactives" label="Track Inactives" />
                   </q-item-section>
@@ -118,63 +118,6 @@
                 </q-item>
               </q-list>
             </div>
-          </div>
-        </div>
-      </q-card-section>
-    </q-card>
-
-    <q-card flat bordered class="q-mb-md">
-      <q-card-section>
-        <div class="text-h6">Activity Score Weights</div>
-        <div class="q-gutter-y-md q-mt-md">
-          <div class="row q-col-gutter-md">
-            <q-input
-              class="col"
-              outlined
-              type="number"
-              step="0.1"
-              min="0"
-              max="1"
-              v-model.number="configStore.config.scan.activity_weights.power_score"
-              label="Power Growth Weight"
-              hint="Weight for power growth in activity score (0-1)"
-            />
-            <q-input
-              class="col"
-              outlined
-              type="number"
-              step="0.1"
-              min="0"
-              max="1"
-              v-model.number="configStore.config.scan.activity_weights.kp_score"
-              label="Kill Points Weight"
-              hint="Weight for kill points in activity score (0-1)"
-            />
-            <q-input
-              class="col"
-              outlined
-              type="number"
-              step="0.1"
-              min="0"
-              max="1"
-              v-model.number="configStore.config.scan.activity_weights.help_score"
-              label="Help Score Weight"
-              hint="Weight for help count in activity score (0-1)"
-            />
-            <q-input
-              class="col"
-              outlined
-              type="number"
-              step="0.1"
-              min="0"
-              max="1"
-              v-model.number="configStore.config.scan.activity_weights.rss_score"
-              label="Resources Score Weight"
-              hint="Weight for resources gathered in activity score (0-1)"
-            />
-          </div>
-          <div class="text-caption">
-            Note: Weights should sum to 1.0 for best results
           </div>
         </div>
       </q-card-section>

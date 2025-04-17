@@ -24,12 +24,6 @@
       "xlsx": true,
       "csv": false,
       "jsonl": false
-    },
-    "activity_weights": {
-      "power_score": 0.2,
-      "kp_score": 0.1,
-      "help_score": 0.4,
-      "rss_score": 0.3
     }
   },
   "ocr": {

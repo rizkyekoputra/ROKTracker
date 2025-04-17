@@ -36,13 +36,6 @@ class FormatsConfig(BaseModel):
                 self.jsonl = value
 
 
-class ActivityWeights(BaseModel):
-    power_score: float = Field(default=0.25, ge=0, le=1)  # Reduced from 0.3 to accommodate RSS
-    kp_score: float = Field(default=0.35, ge=0, le=1)     # Reduced from 0.4 to accommodate RSS
-    help_score: float = Field(default=0.25, ge=0, le=1)   # Reduced from 0.3 to accommodate RSS
-    rss_score: float = Field(default=0.15, ge=0, le=1)    # New RSS weight
-
-
 class ScanConfig(BaseModel):
     kingdom_name: str = ""
     people_to_scan: int = 300
@@ -57,7 +50,6 @@ class ScanConfig(BaseModel):
     min_ch_level: int = 25
     timings: TimingsConfig
     formats: FormatsConfig
-    activity_weights: ActivityWeights = ActivityWeights()
 
 
 class BluestacksConfig(BaseModel):

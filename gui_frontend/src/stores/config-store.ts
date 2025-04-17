@@ -31,12 +31,6 @@ export const useConfigStore = defineStore('configStore', () => {
         csv: false,
         jsonl: false,
       },
-      activity_weights: {
-        power_score: 0.25,
-        kp_score: 0.35,
-        help_score: 0.25,
-        rss_score: 0.15,
-      },
     },
     general: {
       emulator: 'bluestacks',

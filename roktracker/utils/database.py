@@ -61,27 +61,45 @@ class ConnectionPool:
         self._busy = set()
 
     def get_connection(self) -> sqlite3.Connection:
-        """Get a connection for the current thread"""
-        thread_id = threading.get_ident()
-        
-        # If this thread already has a connection, return it
+        """Get a connection for the current thread"""        
+        # Check if connection exists and is valid
         if hasattr(self._local, 'connection'):
-            return self._local.connection
-            
+            try:
+                # Test if connection is valid
+                self._local.connection.execute("SELECT 1")
+                return self._local.connection
+            except (sqlite3.Error, sqlite3.ProgrammingError):
+                # Connection is invalid, remove it
+                try:
+                    self._local.connection.close()
+                except:
+                    pass
+                del self._local.connection
+        
         # Create a new connection for this thread
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.execute("PRAGMA busy_timeout = 5000")  # 5 second timeout
+        conn.execute("PRAGMA busy_timeout = 30000")  # 30 second timeout
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
         
         # Store the connection in thread-local storage
         self._local.connection = conn
+        
+        # Register thread cleanup using Python's atexit module
+        import atexit
+        def cleanup(conn=conn):
+            try:
+                conn.close()
+            except:
+                pass
+            
+        atexit.register(cleanup)
+        
         return conn
 
     def return_connection(self, conn: sqlite3.Connection):
         """Return a connection to the pool"""
-        # Since we're using thread-local storage, we don't need to do anything here
-        # The connection will be automatically cleaned up when the thread ends
+        # Keep connection open for thread reuse
         pass
 
     def close_all(self):
@@ -95,7 +113,7 @@ class ConnectionPool:
             self._connections.clear()
             self._busy.clear()
             
-            # Also close thread-local connections
+            # Close thread-local connections
             if hasattr(self._local, 'connection'):
                 try:
                     self._local.connection.close()
@@ -352,12 +370,7 @@ class HistoricalDatabase:
             logger.error(f"Error getting kingdom trends: {str(e)}")
             return pd.DataFrame()
 
-    def get_top_governors(self, metric='power', limit=10):
-        cache_key = f"top_governors_{metric}_{limit}"
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            return cached
-
+    def get_top_governors(self, metric='power', limit=300):
         # Handle metric parameter whether it's a dict or string
         if isinstance(metric, dict):
             metric = metric.get('value', 'power')
@@ -365,42 +378,38 @@ class HistoricalDatabase:
             metric = str(metric)
 
         # Validate metric against allowed columns
-        allowed_columns = {'power', 'killpoints', 't4t5_kills', 't4_kills', 't5_kills', 'dead', 'helps', 'rss_gathered', 'rss_assistance'}
+        allowed_columns = {'power', 'killpoints', 't4t5_kills', 'dead', 'helps', 'rss_gathered', 'rss_assistance'}
         if metric not in allowed_columns:
             metric = 'power'  # Default to power if invalid metric
 
-        # Optimized query using covering index for initial sort
         query = """
             WITH latest_scan AS (
                 SELECT scan_id FROM scans 
                 ORDER BY scan_date DESC LIMIT 1
-            ),
-            top_governors AS (
-                SELECT governor_id
-                FROM governor_data g
-                JOIN latest_scan ls ON g.scan_id = ls.scan_id
-                ORDER BY g.{} DESC
-                LIMIT ?
             )
             SELECT g.governor_id, g.name, g.power, g.killpoints, g.alliance,
-                   g.t4_kills, g.t5_kills, g.dead
+                   g.t4_kills, g.t5_kills, COALESCE(g.t4_kills, 0) + COALESCE(g.t5_kills, 0) as t4t5_kills,
+                   g.dead as deads, g.helps, g.rss_gathered, g.rss_assistance
             FROM governor_data g
             JOIN latest_scan ls ON g.scan_id = ls.scan_id
-            JOIN top_governors t ON g.governor_id = t.governor_id
+            WHERE g.{} IS NOT NULL
             ORDER BY g.{} DESC
+            LIMIT ?
         """.format(metric, metric)
 
         conn = self.pool.get_connection()
         try:
             df = pd.read_sql_query(query, conn, params=(limit,))
-            numeric_columns = ['power', 'killpoints', 't4_kills', 't5_kills', 'dead']
+            numeric_columns = ['power', 'killpoints', 't4_kills', 't5_kills', 't4t5_kills', 'deads', 'helps', 'rss_gathered', 'rss_assistance']
             for col in numeric_columns:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
-            self._cache.set(cache_key, df)
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
             return df
         except sqlite3.Error as e:
             logger.error(f"Error getting top governors: {str(e)}")
             return pd.DataFrame()
+        finally:
+            conn.close()
 
     def get_alliance_statistics(self):
         cache_key = "alliance_stats"

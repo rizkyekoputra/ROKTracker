@@ -1,4 +1,3 @@
-import pandas as pd
 from datetime import datetime
 from pathlib import Path
 import xlsxwriter
@@ -8,7 +7,8 @@ from xlsxwriter.chart_area import ChartArea
 from xlsxwriter.chart_line import ChartLine
 from xlsxwriter.format import Format as XlsxFormat
 from xlsxwriter.chartsheet import Chartsheet
-from typing import Optional, Union, cast, Any
+from typing import Optional, cast, Any
+import pandas as pd
 from .database import HistoricalDatabase
 from .analytics import KingdomAnalytics
 
@@ -114,18 +114,6 @@ class AnalyticsExporter:
                 worksheet = workbook.add_worksheet('Governor History')
                 self._write_dataframe(worksheet, df_combined, header_format, cell_format, date_format)
                 self._add_governor_charts(workbook, worksheet, df_combined, 'Governor Trends')
-
-            # Growth predictions
-            predictions = []
-            for gov_id in governor_ids:
-                pred = self.analytics.predict_governor_growth(gov_id)
-                if pred:
-                    predictions.append(pd.DataFrame(pred))
-
-            if predictions:
-                df_predictions = pd.concat(predictions, ignore_index=True)
-                worksheet = workbook.add_worksheet('Growth Predictions')
-                self._write_dataframe(worksheet, df_predictions, header_format, cell_format, date_format)
 
         finally:
             workbook.close()

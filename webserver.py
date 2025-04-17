@@ -82,24 +82,6 @@ def get_alliance_stats():
         logger.error(f"Error getting alliance stats: {str(e)}")
         return jsonify({"error": "Failed to get alliance statistics"}), 500
 
-@app.route('/api/governors/<governor_id>/predict/<int:days>')
-def predict_governor_growth(governor_id, days):
-    try:
-        prediction = analytics.predict_governor_growth(governor_id, days)
-        if prediction:
-            response = {
-                'dates': [d.strftime('%Y-%m-%d') for d in prediction['dates']],
-                'power_predictions': prediction['power_predictions'].tolist(),
-                'kp_predictions': prediction['kp_predictions'].tolist(),
-                'growth_30d': prediction['daily_power_growth'] * 1_000_000 * 30,
-                'confidence': prediction['power_r2']
-            }
-            return jsonify(response)
-        return jsonify(None)
-    except Exception as e:
-        logger.error(f"Error generating governor prediction: {str(e)}")
-        return jsonify({"error": "Failed to generate prediction"}), 500
-
 @app.route('/api/governors/activity/<int:days>')
 def get_activity_scores(days=30):
     try:
@@ -220,6 +202,127 @@ def compare_governors():
     except Exception as e:
         logger.error(f"Error comparing governors: {str(e)}")
         return jsonify({"error": "Failed to compare governors"}), 500
+
+def get_latest_scan_info():
+    # Get list of scan files in scans_kingdom directory
+    scan_dir = Path('scans_kingdom')
+    scan_files = list(scan_dir.glob('TOP*-[*].xlsx'))
+    
+    if not scan_files:
+        return None
+        
+    # Find the most recent file based on filename date
+    latest_file = max(scan_files, key=lambda f: datetime.strptime('-'.join(f.stem.split('-')[1:4]), '%Y-%m-%d-%H%M'))
+    
+    # Extract scan info
+    parts = latest_file.stem.split('-')
+    if len(parts) >= 5:
+        scan_id = parts[-1].strip('[]')
+        date_str = '-'.join(parts[1:4])
+        scan_date = datetime.strptime(date_str, '%Y-%m-%d-%H%M')
+        return {
+            'id': scan_id,
+            'date': scan_date.strftime('%Y-%m-%d %H:%M'),
+            'filename': latest_file.name
+        }
+    return None
+
+@app.route('/api/kvk/scans')
+def get_kvk_scans():
+    try:
+        # Get list of scan files in scans_kingdom directory
+        scan_dir = Path('scans_kingdom')
+        if not scan_dir.exists():
+            logger.error("scans_kingdom directory not found")
+            return jsonify([])
+            
+        # Look specifically for TOP*.xlsx files
+        scan_files = [f for f in scan_dir.glob('TOP*.xlsx') if f.is_file()]
+        logger.info(f"Found {len(scan_files)} scan files")
+        
+        # Format scan data for frontend
+        scans = []
+        for file in scan_files:
+            # Extract date and scan ID from filename
+            # Format: TOP300-2025-04-12-3489-[d75rl1g6].xlsx
+            parts = file.stem.split('-')
+            if len(parts) >= 5:
+                try:
+                    scan_id = parts[-1].strip('[]')
+                    date_parts = parts[1:4]  # [year, month, day]
+                    date_str = '-'.join(date_parts)
+                    
+                    # Parse date ensuring it's valid
+                    scan_date = datetime.strptime(date_str, '%Y-%m-%d')
+                    
+                    scans.append({
+                        'id': scan_id,
+                        'date': scan_date.strftime('%Y-%m-%d'),
+                        'filename': file.name
+                    })
+                    logger.info(f"Successfully parsed scan file: {file.name}")
+                except (ValueError, IndexError) as e:
+                    logger.error(f"Error parsing file {file.name}: {str(e)}")
+                    continue
+        
+        # Sort by date, newest first
+        scans.sort(key=lambda x: x['date'], reverse=True)
+        return jsonify(scans)
+    except Exception as e:
+        logger.error(f"Error getting KVK scans: {str(e)}")
+        return jsonify({"error": f"Failed to get KVK scans: {str(e)}"}), 500
+
+@app.route('/api/kvk/latest')
+def get_latest_kvk_scan():
+    try:
+        latest = get_latest_scan_info()
+        if latest:
+            return jsonify(latest)
+        return jsonify({"error": "No scans found"}), 404
+    except Exception as e:
+        logger.error(f"Error getting latest KVK scan: {str(e)}")
+        return jsonify({"error": "Failed to get latest KVK scan"}), 500
+
+@app.route('/api/kvk/compare', methods=['POST'])
+def compare_kvk_scans():
+    try:
+        data = request.get_json()
+        start_scan_id = data.get('startScanId')
+        end_scan_id = data.get('endScanId')
+        
+        if not start_scan_id or not end_scan_id:
+            return jsonify({"error": "Both start and end scan IDs are required"}), 400
+
+        # Load scan data
+        scan_dir = Path('scans_kingdom')
+        # Correct glob pattern to match scan ID within brackets at the end
+        start_scan = next((f for f in scan_dir.glob(f'TOP*-*[{start_scan_id}].xlsx')), None)
+        end_scan = next((f for f in scan_dir.glob(f'TOP*-*[{end_scan_id}].xlsx')), None)
+
+        if not start_scan or not end_scan:
+            return jsonify({"error": "One or both scan files not found"}), 404
+
+        # Get comparison data from analytics
+        comparison = analytics.compare_scans(str(start_scan), str(end_scan))
+        
+        # Format response
+        response = {
+            'summary': {
+                'totalPowerChange': comparison['total_power_change'],
+                'averagePowerChange': comparison['avg_power_change'],
+                'totalKillsChange': comparison['total_kills_change'],
+                'averageKillsChange': comparison['avg_kills_change'],
+                'totalT4T5Change': comparison['total_t4t5_change'],
+                'totalDeadsChange': comparison['total_deads_change']
+            },
+            'allianceChanges': comparison['alliance_changes'],
+            'individualChanges': comparison['individual_changes']
+        }
+        
+        return jsonify(response)
+    except Exception as e:
+        logger.error(f"Error comparing KVK scans: {str(e)}")
+        return jsonify({"error": f"Failed to compare scans: {str(e)}"}), 500
 
 if __name__ == '__main__':
     # Create public_web directory if it doesn't exist
