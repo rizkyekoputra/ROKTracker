@@ -38,7 +38,7 @@ jobs:
           pyinstaller \
             --clean \
             --noconfirm \
-            rok_tracker.spec
+            windows.spec
 
           echo "✔️ Executables created successfully" >> $GITHUB_STEP_SUMMARY
           echo "  - Python version used: '3.12'" >> $GITHUB_STEP_SUMMARY
