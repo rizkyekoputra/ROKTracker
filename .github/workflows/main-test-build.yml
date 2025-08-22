@@ -2,9 +2,9 @@ name: Test Build
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, New_UI ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, New_UI ]
 
 jobs:
   test-build:
