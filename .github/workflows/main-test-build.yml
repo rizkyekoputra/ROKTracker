@@ -1,0 +1,52 @@
+name: Test Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12']
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+        
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        
+    - name: Install Node.js dependencies
+      run: |
+        npm install -g pnpm
+        pnpm install
+        
+    - name: Install Python dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements_win64.txt
+        pip install pyinstaller-hooks-contrib
+        
+    - name: Test build (Python ${{ matrix.python-version }})
+      run: python build.py
+      continue-on-error: true
+      
+    - name: Upload test artifacts (Python ${{ matrix.python-version }})
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-build-python-${{ matrix.python-version }}
+        path: publish/
+        retention-days: 7

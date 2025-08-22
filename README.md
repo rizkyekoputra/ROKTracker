@@ -98,6 +98,29 @@ The second way of using the scanner is by using the python files directly. Howev
 1. Open a terminal in your rok tracker folder
 2. Activate the venv via `./venv/Scripts/activate`
 3. Start the scanner:
+
+## Building the Executable
+
+If you want to build the executable yourself, see [BUILD.md](BUILD.md) for detailed instructions.
+
+### Quick Build
+
+```bash
+# Install dependencies
+pip install -r requirements_win64.txt
+pip install pyinstaller-hooks-contrib
+
+# Build frontend
+cd gui_frontend
+pnpm install
+pnpm run build
+cd ..
+
+# Build executable
+python build.py
+```
+
+The executable will be created in the `publish/` directory.
    - `python kingdom_scanner_console.py` for the CLI version of the kingdom scanner
    - `python kingdom_scanner_ui.py` for the GUI version of the kingdom scanner
    - `python alliance_scanner_console.py` for the CLI version of the alliance scanner
