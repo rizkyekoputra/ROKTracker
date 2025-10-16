@@ -1,0 +1,236 @@
+import axios from 'axios';
+
+// Use environment variable if set, otherwise use the current origin (works with ngrok and local)
+const API_BASE_URL = import.meta.env.VITE_API_URL || window.location.origin;
+
+const api = axios.create({
+  baseURL: API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// Types
+export interface Governor {
+  governor_id: string;
+  name: string;
+  power: number;
+  killpoints: number;
+  alliance?: string;
+  t4_kills?: number;
+  t5_kills?: number;
+  t4t5_kills?: number;
+  deads?: number;
+  helps?: number;
+  rss_gathered?: number;
+  rss_assistance?: number;
+}
+
+export interface DashboardSummary {
+  latest_scan_date?: string;
+  total_governors: number;
+  avg_power: number;
+  total_power: number;
+  avg_killpoints: number;
+  total_killpoints: number;
+  power_change?: number;
+  total_t4t5: number;
+}
+
+export interface Alliance {
+  alliance: string;
+  members: number;
+  avg_power: number;
+  total_power: number;
+  avg_killpoints: number;
+  total_t4t5_kills: number;
+}
+
+export interface TrendData {
+  scan_date: string;
+  avg_power: number;
+  avg_killpoints: number;
+  active_governors: number;
+  total_t4t5_kills: number;
+}
+
+export interface Scan {
+  scan_id: string;
+  scan_date: string;
+  scan_name: string;
+  total_governors: number;
+}
+
+export interface GovernorsResponse {
+  data: Governor[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+}
+
+// API Functions
+export const apiService = {
+  // Health check
+  async checkHealth() {
+    const response = await api.get('/api/health');
+    return response.data;
+  },
+
+  // Dashboard
+  async getDashboardSummary(): Promise<DashboardSummary> {
+    const response = await api.get<DashboardSummary>('/api/dashboard/summary');
+    return response.data;
+  },
+
+  // Scans
+  async getLatestScan() {
+    const response = await api.get('/api/scans/latest');
+    return response.data;
+  },
+
+  async getScansList(limit = 50): Promise<Scan[]> {
+    const response = await api.get<Scan[]>('/api/scans/list', {
+      params: { limit },
+    });
+    return response.data;
+  },
+
+  // Governors
+  async getGovernors(params: {
+    page?: number;
+    limit?: number;
+    sort_by?: string;
+    order?: string;
+    alliance?: string;
+    search?: string;
+  }): Promise<GovernorsResponse> {
+    const response = await api.get<GovernorsResponse>('/api/governors', {
+      params,
+    });
+    return response.data;
+  },
+
+  async getGovernor(governorId: string): Promise<Governor> {
+    const response = await api.get<Governor>(`/api/governors/${governorId}`);
+    return response.data;
+  },
+
+  async getGovernorHistory(governorId: string, days = 30) {
+    const response = await api.get(`/api/governors/${governorId}/history`, {
+      params: { days },
+    });
+    return response.data;
+  },
+
+  // Alliances
+  async getAlliances(): Promise<Alliance[]> {
+    const response = await api.get<Alliance[]>('/api/alliances');
+    return response.data;
+  },
+
+  // Trends
+  async getKingdomTrends(days = 30): Promise<{ data: TrendData[]; period_days: number }> {
+    const response = await api.get('/api/trends', {
+      params: { days },
+    });
+    return response.data;
+  },
+
+  // Top governors by metric
+  async getTopGovernors(metric: string, limit = 100) {
+    const response = await api.get(`/api/top/${metric}`, {
+      params: { limit },
+    });
+    return response.data;
+  },
+};
+
+// WebSocket connection
+export class WebSocketService {
+  private ws: WebSocket | null = null;
+  private reconnectAttempts = 0;
+  private maxReconnectAttempts = 5;
+  private reconnectDelay = 3000;
+  private listeners: Map<string, Set<(data: any) => void>> = new Map();
+
+  connect() {
+    const wsUrl = API_BASE_URL.replace('http', 'ws') + '/ws/updates';
+
+    try {
+      this.ws = new WebSocket(wsUrl);
+
+      this.ws.onopen = () => {
+        console.log('WebSocket connected');
+        this.reconnectAttempts = 0;
+      };
+
+      this.ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          this.notifyListeners(data.type, data);
+        } catch (error) {
+          console.error('Error parsing WebSocket message:', error);
+        }
+      };
+
+      this.ws.onerror = (error) => {
+        console.error('WebSocket error:', error);
+      };
+
+      this.ws.onclose = () => {
+        console.log('WebSocket disconnected');
+        this.attemptReconnect();
+      };
+    } catch (error) {
+      console.error('Error creating WebSocket:', error);
+      this.attemptReconnect();
+    }
+  }
+
+  private attemptReconnect() {
+    if (this.reconnectAttempts < this.maxReconnectAttempts) {
+      this.reconnectAttempts++;
+      console.log(`Attempting to reconnect... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+      setTimeout(() => this.connect(), this.reconnectDelay);
+    }
+  }
+
+  on(event: string, callback: (data: any) => void) {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set());
+    }
+    this.listeners.get(event)!.add(callback);
+  }
+
+  off(event: string, callback: (data: any) => void) {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.delete(callback);
+    }
+  }
+
+  private notifyListeners(event: string, data: any) {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.forEach((callback) => callback(data));
+    }
+  }
+
+  disconnect() {
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
+    }
+  }
+
+  send(data: any) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(data));
+    }
+  }
+}
+
+export const wsService = new WebSocketService();
