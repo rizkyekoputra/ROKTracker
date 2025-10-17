@@ -633,3 +633,6 @@ historical_data.db-wal
 vc_redist.x64.exe
 historical_data.db.old
 import_scans.py
+import_scan_to_db.py
+simple_import_scan.py
+nul

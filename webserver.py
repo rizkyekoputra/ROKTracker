@@ -124,20 +124,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Serve frontend static files
 # Get the base directory of the project
 BASE_DIR = Path(__file__).resolve().parent
 DIST_DIR = BASE_DIR / "webapp" / "dist"
 ASSETS_DIR = DIST_DIR / "assets"
-
-# Only mount static files if the dist directory exists
-if DIST_DIR.exists():
-    if ASSETS_DIR.exists():
-        app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
-    app.mount("/", StaticFiles(directory=str(DIST_DIR), html=True), name="frontend")
-    logger.info(f"Serving frontend from {DIST_DIR}")
-else:
-    logger.warning(f"Frontend dist directory not found at {DIST_DIR}. Run 'npm run build' in webapp directory.")
 
 # Pydantic models for request/response
 class GovernorResponse(BaseModel):
@@ -276,6 +266,44 @@ async def get_scans_list(limit: int = Query(50, ge=1, le=500)):
         logger.error(f"Error getting scans list: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/scans/compare")
+async def compare_scans(
+    scan_id_1: Optional[str] = Query(None, description="First scan ID to compare"),
+    scan_id_2: Optional[str] = Query(None, description="Second scan ID to compare")
+):
+    """Compare two scans and return detailed differences. If scan IDs are not provided, compares latest vs previous."""
+    try:
+        result = db.compare_scans(scan_id_1, scan_id_2)
+
+        if 'error' in result:
+            raise HTTPException(status_code=400, detail=result['error'])
+
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error comparing scans: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/scans/diff-summary")
+async def get_scan_diff_summary(
+    scan_id_1: Optional[str] = Query(None, description="First scan ID to compare"),
+    scan_id_2: Optional[str] = Query(None, description="Second scan ID to compare")
+):
+    """Get quick summary of differences between two scans"""
+    try:
+        summary = db.get_scan_diff_summary(scan_id_1, scan_id_2)
+
+        if not summary:
+            raise HTTPException(status_code=404, detail="Not enough scans to compare")
+
+        return summary
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting scan diff summary: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/governors")
 async def get_governors(
     page: int = Query(1, ge=1),
@@ -374,6 +402,9 @@ async def get_governors(
     except Exception as e:
         logger.error(f"Error getting governors: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'conn' in locals():
+            conn.close()
 
 @app.get("/api/governors/{governor_id}")
 async def get_governor(governor_id: str):
@@ -492,6 +523,28 @@ async def websocket_endpoint(websocket: WebSocket):
                 break
     finally:
         manager.disconnect(websocket)
+
+# Serve static files and frontend
+# Only mount static files if the dist directory exists
+if DIST_DIR.exists():
+    if ASSETS_DIR.exists():
+        app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
+    logger.info(f"Serving frontend from {DIST_DIR}")
+else:
+    logger.warning(f"Frontend dist directory not found at {DIST_DIR}. Run 'npm run build' in webapp directory.")
+
+# Catch-all route for frontend (must be last)
+@app.get("/{full_path:path}")
+async def serve_frontend(full_path: str):
+    """Serve the frontend application for any non-API routes"""
+    if DIST_DIR.exists():
+        index_file = DIST_DIR / "index.html"
+        if index_file.exists():
+            from fastapi.responses import FileResponse
+            return FileResponse(str(index_file))
+    
+    # If no frontend files, return a simple message
+    return {"message": "RokTracker API is running. Frontend not found. Build the webapp first."}
 
 if __name__ == "__main__":
     # Run the server

@@ -16,6 +16,7 @@ import {
   formatRelativeTime,
   getChangeColor,
 } from '../utils/format';
+import DashboardChangesWidget from '../components/DashboardChangesWidget';
 
 interface StatCardProps {
   title: string;
@@ -208,6 +209,9 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* Recent Changes Widget */}
+      <DashboardChangesWidget />
 
       {/* Quick Links */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

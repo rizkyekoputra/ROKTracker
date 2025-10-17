@@ -7,6 +7,7 @@ import GovernorProfile from './pages/GovernorProfile';
 import Alliances from './pages/Alliances';
 import Trends from './pages/Trends';
 import Scans from './pages/Scans';
+import ScanComparison from './pages/ScanComparison';
 import { wsService } from './services/api';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -51,6 +52,7 @@ function App() {
           <Route path="/alliances" element={<Alliances />} />
           <Route path="/trends" element={<Trends />} />
           <Route path="/scans" element={<Scans />} />
+          <Route path="/compare" element={<ScanComparison />} />
         </Routes>
       </Layout>
     </Router>

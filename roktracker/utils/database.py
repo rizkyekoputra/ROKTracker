@@ -585,7 +585,7 @@ class HistoricalDatabase:
         """Get governor data by name from the latest scan"""
         query = """
             WITH latest_scan AS (
-                SELECT scan_id FROM scans 
+                SELECT scan_id FROM scans
                 ORDER BY scan_date DESC LIMIT 1
             )
             SELECT g.*
@@ -593,7 +593,7 @@ class HistoricalDatabase:
             JOIN latest_scan ls ON g.scan_id = ls.scan_id
             WHERE g.name = ?
         """
-        
+
         conn = self.pool.get_connection()
         try:
             df = pd.read_sql_query(query, conn, params=(governor_name,))
@@ -601,3 +601,222 @@ class HistoricalDatabase:
         except sqlite3.Error as e:
             logger.error(f"Error getting governor by name: {str(e)}")
             return None
+
+    def get_scan_diff_summary(self, scan_id_1=None, scan_id_2=None):
+        """Get quick summary of differences between two scans"""
+        conn = self.pool.get_connection()
+        try:
+            # If no scan IDs provided, use latest and previous
+            if scan_id_1 is None or scan_id_2 is None:
+                query = """
+                    SELECT scan_id FROM scans
+                    ORDER BY scan_date DESC LIMIT 2
+                """
+                df = pd.read_sql_query(query, conn)
+                if len(df) < 2:
+                    return None
+                scan_id_1 = df.iloc[0]['scan_id']
+                scan_id_2 = df.iloc[1]['scan_id']
+
+            # Get summary stats for both scans
+            query = """
+                SELECT
+                    s.scan_id,
+                    s.scan_date,
+                    s.scan_name,
+                    COUNT(g.governor_id) as governor_count,
+                    CAST(SUM(g.power) as INTEGER) as total_power,
+                    CAST(AVG(g.power) as INTEGER) as avg_power,
+                    CAST(SUM(g.killpoints) as INTEGER) as total_killpoints,
+                    CAST(AVG(g.killpoints) as INTEGER) as avg_killpoints
+                FROM scans s
+                LEFT JOIN governor_data g ON s.scan_id = g.scan_id
+                WHERE s.scan_id IN (?, ?)
+                GROUP BY s.scan_id
+                ORDER BY s.scan_date DESC
+            """
+            df = pd.read_sql_query(query, conn, params=(scan_id_1, scan_id_2))
+
+            if len(df) < 2:
+                return None
+
+            newer = df.iloc[0].to_dict()
+            older = df.iloc[1].to_dict()
+
+            # Calculate changes
+            summary = {
+                'scan_1': {
+                    'scan_id': newer['scan_id'],
+                    'scan_date': newer['scan_date'],
+                    'scan_name': newer['scan_name']
+                },
+                'scan_2': {
+                    'scan_id': older['scan_id'],
+                    'scan_date': older['scan_date'],
+                    'scan_name': older['scan_name']
+                },
+                'total_power_change': int(newer['total_power'] - older['total_power']),
+                'total_power_change_pct': round(((newer['total_power'] - older['total_power']) / older['total_power'] * 100), 2) if older['total_power'] > 0 else 0,
+                'avg_power_change': int(newer['avg_power'] - older['avg_power']),
+                'governor_count_change': int(newer['governor_count'] - older['governor_count']),
+                'total_killpoints_change': int(newer['total_killpoints'] - older['total_killpoints']),
+            }
+
+            return summary
+        except sqlite3.Error as e:
+            logger.error(f"Error getting scan diff summary: {str(e)}")
+            return None
+
+    def compare_scans(self, scan_id_1=None, scan_id_2=None):
+        """Compare two scans and return detailed differences"""
+        conn = self.pool.get_connection()
+        try:
+            # If no scan IDs provided, use latest and previous
+            if scan_id_1 is None or scan_id_2 is None:
+                query = """
+                    SELECT scan_id, scan_date, scan_name FROM scans
+                    ORDER BY scan_date DESC LIMIT 2
+                """
+                df = pd.read_sql_query(query, conn)
+                if len(df) < 2:
+                    return {'error': 'Not enough scans to compare'}
+                scan_id_1 = df.iloc[0]['scan_id']
+                scan_id_2 = df.iloc[1]['scan_id']
+                scan_1_info = df.iloc[0].to_dict()
+                scan_2_info = df.iloc[1].to_dict()
+            else:
+                # Get scan info
+                query = """
+                    SELECT scan_id, scan_date, scan_name FROM scans
+                    WHERE scan_id IN (?, ?)
+                    ORDER BY scan_date DESC
+                """
+                df = pd.read_sql_query(query, conn, params=(scan_id_1, scan_id_2))
+                if len(df) < 2:
+                    return {'error': 'One or both scans not found'}
+                scan_1_info = df.iloc[0].to_dict()
+                scan_2_info = df.iloc[1].to_dict()
+
+            # Get all governors from both scans
+            query = """
+                SELECT * FROM governor_data
+                WHERE scan_id IN (?, ?)
+            """
+            all_governors = pd.read_sql_query(query, conn, params=(scan_id_1, scan_id_2))
+
+            # Split into two dataframes
+            scan_1_governors = all_governors[all_governors['scan_id'] == scan_id_1].set_index('governor_id')
+            scan_2_governors = all_governors[all_governors['scan_id'] == scan_id_2].set_index('governor_id')
+
+            # Find new and departed governors
+            new_governor_ids = set(scan_1_governors.index) - set(scan_2_governors.index)
+            departed_governor_ids = set(scan_2_governors.index) - set(scan_1_governors.index)
+            common_governor_ids = set(scan_1_governors.index) & set(scan_2_governors.index)
+
+            # Calculate changes for common governors
+            governor_changes = []
+            for gov_id in common_governor_ids:
+                gov_1 = scan_1_governors.loc[gov_id]
+                gov_2 = scan_2_governors.loc[gov_id]
+
+                power_change = int(gov_1['power'] - gov_2['power'])
+                killpoints_change = int(gov_1['killpoints'] - gov_2['killpoints'])
+                alliance_changed = gov_1['alliance'] != gov_2['alliance']
+
+                governor_changes.append({
+                    'governor_id': gov_id,
+                    'name': gov_1['name'],
+                    'power': int(gov_1['power']),
+                    'power_change': power_change,
+                    'power_change_pct': round((power_change / gov_2['power'] * 100), 2) if gov_2['power'] > 0 else 0,
+                    'killpoints': int(gov_1['killpoints']),
+                    'killpoints_change': killpoints_change,
+                    'killpoints_change_pct': round((killpoints_change / gov_2['killpoints'] * 100), 2) if gov_2['killpoints'] > 0 else 0,
+                    'alliance': gov_1['alliance'],
+                    'alliance_changed': alliance_changed,
+                    'old_alliance': gov_2['alliance'] if alliance_changed else None,
+                    't4t5_kills': int(gov_1.get('t4t5_kills', 0)),
+                    't4t5_kills_change': int(gov_1.get('t4t5_kills', 0) - gov_2.get('t4t5_kills', 0)),
+                })
+
+            # Sort by various metrics
+            governor_changes_df = pd.DataFrame(governor_changes)
+
+            # Get new governors details
+            new_governors = []
+            for gov_id in new_governor_ids:
+                gov = scan_1_governors.loc[gov_id]
+                new_governors.append({
+                    'governor_id': gov_id,
+                    'name': gov['name'],
+                    'power': int(gov['power']),
+                    'killpoints': int(gov['killpoints']),
+                    'alliance': gov['alliance'],
+                })
+
+            # Get departed governors details
+            departed_governors = []
+            for gov_id in departed_governor_ids:
+                gov = scan_2_governors.loc[gov_id]
+                departed_governors.append({
+                    'governor_id': gov_id,
+                    'name': gov['name'],
+                    'power': int(gov['power']),
+                    'killpoints': int(gov['killpoints']),
+                    'alliance': gov['alliance'],
+                })
+
+            # Calculate summary statistics
+            total_power_1 = int(scan_1_governors['power'].sum())
+            total_power_2 = int(scan_2_governors['power'].sum())
+            avg_power_1 = int(scan_1_governors['power'].mean())
+            avg_power_2 = int(scan_2_governors['power'].mean())
+
+            # Get top gainers and losers
+            top_power_gainers = governor_changes_df.nlargest(10, 'power_change')[
+                ['governor_id', 'name', 'power', 'power_change', 'power_change_pct', 'alliance']
+            ].to_dict('records') if len(governor_changes_df) > 0 else []
+
+            top_power_losers = governor_changes_df.nsmallest(10, 'power_change')[
+                ['governor_id', 'name', 'power', 'power_change', 'power_change_pct', 'alliance']
+            ].to_dict('records') if len(governor_changes_df) > 0 else []
+
+            top_killpoints_gainers = governor_changes_df.nlargest(10, 'killpoints_change')[
+                ['governor_id', 'name', 'killpoints', 'killpoints_change', 'killpoints_change_pct', 'alliance']
+            ].to_dict('records') if len(governor_changes_df) > 0 else []
+
+            # Get alliance changes
+            alliance_changes = governor_changes_df[governor_changes_df['alliance_changed'] == True][
+                ['governor_id', 'name', 'alliance', 'old_alliance', 'power']
+            ].to_dict('records') if len(governor_changes_df) > 0 else []
+
+            result = {
+                'scan_1': scan_1_info,
+                'scan_2': scan_2_info,
+                'summary': {
+                    'total_power_change': total_power_1 - total_power_2,
+                    'total_power_change_pct': round(((total_power_1 - total_power_2) / total_power_2 * 100), 2) if total_power_2 > 0 else 0,
+                    'avg_power_change': avg_power_1 - avg_power_2,
+                    'governor_count_change': len(scan_1_governors) - len(scan_2_governors),
+                    'new_governors_count': len(new_governor_ids),
+                    'departed_governors_count': len(departed_governor_ids),
+                    'alliance_changes_count': len(alliance_changes),
+                },
+                'governor_changes': governor_changes,
+                'new_governors': new_governors,
+                'departed_governors': departed_governors,
+                'top_gainers': {
+                    'power': top_power_gainers,
+                    'killpoints': top_killpoints_gainers,
+                },
+                'top_losers': {
+                    'power': top_power_losers,
+                },
+                'alliance_changes': alliance_changes,
+            }
+
+            return result
+
+        except sqlite3.Error as e:
+            logger.error(f"Error comparing scans: {str(e)}")
+            return {'error': str(e)}

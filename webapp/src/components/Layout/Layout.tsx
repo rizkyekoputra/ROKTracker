@@ -8,7 +8,8 @@ import {
   History,
   Moon,
   Sun,
-  Menu
+  Menu,
+  GitCompare
 } from 'lucide-react';
 
 interface LayoutProps {
@@ -29,6 +30,7 @@ const navItems: NavItem[] = [
   { name: 'Alliances', path: '/alliances', icon: Shield },
   { name: 'Trends', path: '/trends', icon: TrendingUp },
   { name: 'Scans', path: '/scans', icon: History },
+  { name: 'Compare', path: '/compare', icon: GitCompare },
 ];
 
 export default function Layout({ children, theme, toggleTheme }: LayoutProps) {

@@ -61,6 +61,87 @@ export interface Scan {
   total_governors: number;
 }
 
+export interface ScanComparisonSummary {
+  total_power_change: number;
+  total_power_change_pct: number;
+  avg_power_change: number;
+  governor_count_change: number;
+  new_governors_count: number;
+  departed_governors_count: number;
+  alliance_changes_count: number;
+}
+
+export interface GovernorChange {
+  governor_id: string;
+  name: string;
+  power: number;
+  power_change: number;
+  power_change_pct: number;
+  killpoints: number;
+  killpoints_change: number;
+  killpoints_change_pct: number;
+  alliance?: string;
+  alliance_changed: boolean;
+  old_alliance?: string;
+  t4t5_kills?: number;
+  t4t5_kills_change?: number;
+}
+
+export interface NewDepartedGovernor {
+  governor_id: string;
+  name: string;
+  power: number;
+  killpoints: number;
+  alliance?: string;
+}
+
+export interface TopGainer {
+  governor_id: string;
+  name: string;
+  power?: number;
+  power_change?: number;
+  power_change_pct?: number;
+  killpoints?: number;
+  killpoints_change?: number;
+  killpoints_change_pct?: number;
+  alliance?: string;
+}
+
+export interface AllianceChange {
+  governor_id: string;
+  name: string;
+  alliance: string;
+  old_alliance: string;
+  power: number;
+}
+
+export interface ScanComparison {
+  scan_1: Scan;
+  scan_2: Scan;
+  summary: ScanComparisonSummary;
+  governor_changes: GovernorChange[];
+  new_governors: NewDepartedGovernor[];
+  departed_governors: NewDepartedGovernor[];
+  top_gainers: {
+    power: TopGainer[];
+    killpoints: TopGainer[];
+  };
+  top_losers: {
+    power: TopGainer[];
+  };
+  alliance_changes: AllianceChange[];
+}
+
+export interface ScanDiffSummary {
+  scan_1: Scan;
+  scan_2: Scan;
+  total_power_change: number;
+  total_power_change_pct: number;
+  avg_power_change: number;
+  governor_count_change: number;
+  total_killpoints_change: number;
+}
+
 export interface GovernorsResponse {
   data: Governor[];
   pagination: {
@@ -143,6 +224,27 @@ export const apiService = {
   async getTopGovernors(metric: string, limit = 100) {
     const response = await api.get(`/api/top/${metric}`, {
       params: { limit },
+    });
+    return response.data;
+  },
+
+  // Scan comparison
+  async compareScans(scanId1?: string, scanId2?: string): Promise<ScanComparison> {
+    const response = await api.get<ScanComparison>('/api/scans/compare', {
+      params: {
+        scan_id_1: scanId1,
+        scan_id_2: scanId2,
+      },
+    });
+    return response.data;
+  },
+
+  async getScanDiffSummary(scanId1?: string, scanId2?: string): Promise<ScanDiffSummary> {
+    const response = await api.get<ScanDiffSummary>('/api/scans/diff-summary', {
+      params: {
+        scan_id_1: scanId1,
+        scan_id_2: scanId2,
+      },
     });
     return response.data;
   },
