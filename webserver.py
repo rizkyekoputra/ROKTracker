@@ -143,6 +143,7 @@ class GovernorResponse(BaseModel):
     helps: Optional[int]
     rss_gathered: Optional[int]
     rss_assistance: Optional[int]
+    kvk_points: Optional[int]  # KvK Points: (T4*10 + T5*20 + Deaths*1)
 
 class ScanSummary(BaseModel):
     scan_id: str
@@ -254,7 +255,7 @@ async def get_scans_list(limit: int = Query(50, ge=1, le=500)):
     try:
         conn = db.pool.get_connection()
         query = """
-            SELECT scan_id, scan_date, scan_name, total_governors
+            SELECT scan_id, scan_date, scan_name, total_governors, war_title
             FROM scans
             ORDER BY scan_date DESC
             LIMIT ?
@@ -308,89 +309,382 @@ async def get_scan_diff_summary(
 async def get_governors(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=500),
-    sort_by: str = Query("power", pattern="^(power|killpoints|t4t5_kills|name)$"),
+    sort_by: str = Query("power", pattern="^(power|killpoints|t4t5_kills|kvk_points|name)$"),
     order: str = Query("desc", pattern="^(asc|desc)$"),
     alliance: Optional[str] = None,
-    search: Optional[str] = None
+    search: Optional[str] = None,
+    power_min: Optional[int] = Query(None, ge=0),
+    power_max: Optional[int] = Query(None, ge=0),
+    killpoints_min: Optional[int] = Query(None, ge=0),
+    killpoints_max: Optional[int] = Query(None, ge=0),
+    t4t5_kills_min: Optional[int] = Query(None, ge=0),
+    t4t5_kills_max: Optional[int] = Query(None, ge=0),
+    compare_scan_id: Optional[str] = Query(None, description="Scan ID to compare against (for war gains). If not provided, uses previous scan."),
+    war_title: Optional[str] = Query(None, description="Filter scans by war title"),
+    base_scan_id: Optional[str] = Query(None, description="Base scan ID (older scan) for manual comparison"),
+    current_scan_id: Optional[str] = Query(None, description="Current scan ID (newer scan) for manual comparison")
 ):
-    """Get paginated list of governors with filtering and sorting"""
+    """Get paginated list of governors with filtering and sorting. Supports dual scan selection for manual comparison."""
     try:
         conn = db.pool.get_connection()
+        import pandas as pd
 
-        # Base query
-        query = """
-            WITH latest_scan AS (
-                SELECT scan_id FROM scans
-                ORDER BY scan_date DESC LIMIT 1
-            )
-            SELECT
-                g.governor_id,
-                g.name,
-                g.power,
-                g.killpoints,
-                g.alliance,
-                g.t4_kills,
-                g.t5_kills,
-                COALESCE(g.t4_kills, 0) + COALESCE(g.t5_kills, 0) as t4t5_kills,
-                g.dead as deads,
-                g.helps,
-                g.rss_gathered,
-                g.rss_assistance
-            FROM governor_data g
-            JOIN latest_scan ls ON g.scan_id = ls.scan_id
-            WHERE 1=1
-        """
+        # Initialize variables
+        latest_scan_id = None
 
-        params = []
+        logger.info(f"Governors API called - base_scan_id: {base_scan_id}, current_scan_id: {current_scan_id}, compare_scan_id: {compare_scan_id}")
+
+        # Handle manual dual scan selection first
+        if base_scan_id and current_scan_id:
+            # Manual comparison mode with both scans specified
+            logger.info(f"Manual dual scan mode - base: {base_scan_id}, current: {current_scan_id}")
+
+            # Handle 'auto' and 'latest' special values
+            if current_scan_id == 'latest':
+                # Get actual latest scan ID
+                latest_scan_query = "SELECT scan_id FROM scans ORDER BY scan_date DESC LIMIT 1"
+                latest_df = pd.read_sql_query(latest_scan_query, conn)
+                if latest_df.empty:
+                    return {"data": [], "pagination": {"page": 1, "limit": limit, "total": 0, "pages": 0}}
+                latest_scan_id = latest_df.iloc[0]['scan_id']
+            else:
+                latest_scan_id = current_scan_id
+
+            if base_scan_id == 'auto':
+                # Get 2nd latest scan
+                prev_scan_query = "SELECT scan_id FROM scans ORDER BY scan_date DESC LIMIT 2"
+                prev_df = pd.read_sql_query(prev_scan_query, conn)
+                if len(prev_df) < 2:
+                    compare_scan_id = None  # Fall back to absolute mode
+                else:
+                    compare_scan_id = prev_df.iloc[1]['scan_id']
+            elif base_scan_id == 'none':
+                compare_scan_id = None
+            else:
+                compare_scan_id = base_scan_id
+
+            logger.info(f"Resolved - latest_scan_id: {latest_scan_id}, compare_scan_id: {compare_scan_id}")
+
+            # Set up the comparison query for manual dual scan mode
+            if compare_scan_id:
+                # Build comparison query with LEFT JOIN to handle governors only in latest scan
+                query = """
+                    SELECT
+                        g1.governor_id,
+                        g1.name,
+                        g1.power,
+                        g1.alliance,
+                        COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0) as t4_kills,
+                        COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0) as t5_kills,
+                        (COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0)) as t4t5_kills,
+                        COALESCE(g1.dead, 0) - COALESCE(g2.dead, 0) as deads,
+                        COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0) as killpoints,
+                        COALESCE(g1.helps, 0) - COALESCE(g2.helps, 0) as helps,
+                        COALESCE(g1.rss_gathered, 0) - COALESCE(g2.rss_gathered, 0) as rss_gathered,
+                        COALESCE(g1.rss_assistance, 0) - COALESCE(g2.rss_assistance, 0) as rss_assistance,
+                        ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) * 10 +
+                         (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0)) * 20 +
+                         (COALESCE(g1.dead, 0) - COALESCE(g2.dead, 0)) * 1) as kvk_points
+                    FROM governor_data g1
+                    LEFT JOIN governor_data g2 ON g1.governor_id = g2.governor_id AND g2.scan_id = ?
+                    WHERE g1.scan_id = ?
+                """
+                params = [compare_scan_id, latest_scan_id]
+            else:
+                # Fall back to absolute mode
+                query = """
+                    WITH latest_scan AS (
+                        SELECT scan_id FROM scans
+                        WHERE scan_id = ?
+                    )
+                    SELECT
+                        g.governor_id,
+                        g.name,
+                        g.power,
+                        g.killpoints,
+                        g.alliance,
+                        g.t4_kills,
+                        g.t5_kills,
+                        COALESCE(g.t4_kills, 0) + COALESCE(g.t5_kills, 0) as t4t5_kills,
+                        g.dead as deads,
+                        g.helps,
+                        g.rss_gathered,
+                        g.rss_assistance,
+                        (COALESCE(g.t4_kills, 0) * 10 + COALESCE(g.t5_kills, 0) * 20 + COALESCE(g.dead, 0) * 1) as kvk_points
+                    FROM governor_data g
+                    JOIN latest_scan ls ON g.scan_id = ls.scan_id
+                    WHERE 1=1
+                """
+                params = [latest_scan_id]
+
+        # Determine if we're in comparison mode (war gains) or absolute mode
+        elif compare_scan_id or compare_scan_id == "auto":
+            # Comparison mode: Calculate war gains (differences between scans)
+
+            # Get the latest scan ID (optionally filtered by war_title)
+            if war_title:
+                latest_scan_query = "SELECT scan_id FROM scans WHERE war_title = ? ORDER BY scan_date DESC LIMIT 1"
+                latest_df = pd.read_sql_query(latest_scan_query, conn, params=(war_title,))
+            else:
+                latest_scan_query = "SELECT scan_id FROM scans ORDER BY scan_date DESC LIMIT 1"
+                latest_df = pd.read_sql_query(latest_scan_query, conn)
+
+            if latest_df.empty:
+                return {"data": [], "pagination": {"page": 1, "limit": limit, "total": 0, "pages": 0}}
+            latest_scan_id = latest_df.iloc[0]['scan_id']
+
+            # Determine comparison scan ID
+            if compare_scan_id == "auto" or compare_scan_id is None:
+                # Use previous scan (optionally filtered by war_title)
+                if war_title:
+                    prev_scan_query = "SELECT scan_id FROM scans WHERE war_title = ? ORDER BY scan_date DESC LIMIT 2"
+                    prev_df = pd.read_sql_query(prev_scan_query, conn, params=(war_title,))
+                else:
+                    prev_scan_query = "SELECT scan_id FROM scans ORDER BY scan_date DESC LIMIT 2"
+                    prev_df = pd.read_sql_query(prev_scan_query, conn)
+                if len(prev_df) < 2:
+                    # Not enough scans to compare, fall back to absolute mode
+                    compare_scan_id = None
+                else:
+                    compare_scan_id = prev_df.iloc[1]['scan_id']
+
+            if compare_scan_id:
+                # Build comparison query with LEFT JOIN to handle governors only in latest scan
+                query = """
+                    SELECT
+                        g1.governor_id,
+                        g1.name,
+                        g1.power,
+                        g1.alliance,
+                        COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0) as t4_kills,
+                        COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0) as t5_kills,
+                        (COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0)) as t4t5_kills,
+                        COALESCE(g1.dead, 0) - COALESCE(g2.dead, 0) as deads,
+                        COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0) as killpoints,
+                        COALESCE(g1.helps, 0) - COALESCE(g2.helps, 0) as helps,
+                        COALESCE(g1.rss_gathered, 0) - COALESCE(g2.rss_gathered, 0) as rss_gathered,
+                        COALESCE(g1.rss_assistance, 0) - COALESCE(g2.rss_assistance, 0) as rss_assistance,
+                        ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) * 10 +
+                         (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0)) * 20 +
+                         (COALESCE(g1.dead, 0) - COALESCE(g2.dead, 0)) * 1) as kvk_points
+                    FROM governor_data g1
+                    LEFT JOIN governor_data g2 ON g1.governor_id = g2.governor_id AND g2.scan_id = ?
+                    WHERE g1.scan_id = ?
+                """
+                params = [compare_scan_id, latest_scan_id]
+            else:
+                # Fall back to absolute mode if comparison failed
+                compare_scan_id = None
+
+        if compare_scan_id is None:
+            # Absolute mode: Show total stats from latest scan
+            query = """
+                WITH latest_scan AS (
+                    SELECT scan_id FROM scans
+                    ORDER BY scan_date DESC LIMIT 1
+                )
+                SELECT
+                    g.governor_id,
+                    g.name,
+                    g.power,
+                    g.killpoints,
+                    g.alliance,
+                    g.t4_kills,
+                    g.t5_kills,
+                    COALESCE(g.t4_kills, 0) + COALESCE(g.t5_kills, 0) as t4t5_kills,
+                    g.dead as deads,
+                    g.helps,
+                    g.rss_gathered,
+                    g.rss_assistance,
+                    (COALESCE(g.t4_kills, 0) * 10 + COALESCE(g.t5_kills, 0) * 20 + COALESCE(g.dead, 0) * 1) as kvk_points
+                FROM governor_data g
+                JOIN latest_scan ls ON g.scan_id = ls.scan_id
+                WHERE 1=1
+            """
+            params = []
+
+        # Determine table alias based on mode
+        g_alias = "g1" if compare_scan_id else "g"
 
         # Add alliance filter
         if alliance:
-            query += " AND g.alliance = ?"
+            query += f" AND {g_alias}.alliance = ?"
             params.append(alliance)
 
         # Add search filter
         if search:
-            query += " AND (g.name LIKE ? OR g.governor_id LIKE ?)"
+            query += f" AND ({g_alias}.name LIKE ? OR {g_alias}.governor_id LIKE ?)"
             search_param = f"%{search}%"
             params.extend([search_param, search_param])
 
-        # Add sorting
-        query += f" ORDER BY g.{sort_by} {order.upper()}"
+        # Add power range filters (only in absolute mode)
+        if not compare_scan_id:
+            if power_min is not None:
+                query += f" AND {g_alias}.power >= ?"
+                params.append(power_min)
+            if power_max is not None:
+                query += f" AND {g_alias}.power <= ?"
+                params.append(power_max)
+
+        # Note: In comparison mode, killpoints and kills filters apply to the differences
+        # Add killpoints range filters
+        if killpoints_min is not None:
+            if compare_scan_id:
+                query += f" AND (COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0)) >= ?"
+            else:
+                query += f" AND {g_alias}.killpoints >= ?"
+            params.append(killpoints_min)
+        if killpoints_max is not None:
+            if compare_scan_id:
+                query += f" AND (COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0)) <= ?"
+            else:
+                query += f" AND {g_alias}.killpoints <= ?"
+            params.append(killpoints_max)
+
+        # Add T4/T5 kills range filters
+        if t4t5_kills_min is not None:
+            if compare_scan_id:
+                query += f" AND ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0))) >= ?"
+            else:
+                query += f" AND (COALESCE({g_alias}.t4_kills, 0) + COALESCE({g_alias}.t5_kills, 0)) >= ?"
+            params.append(t4t5_kills_min)
+        if t4t5_kills_max is not None:
+            if compare_scan_id:
+                query += f" AND ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0))) <= ?"
+            else:
+                query += f" AND (COALESCE({g_alias}.t4_kills, 0) + COALESCE({g_alias}.t5_kills, 0)) <= ?"
+            params.append(t4t5_kills_max)
+
+        # Add sorting - handle calculated columns differently based on mode
+        if sort_by == 'kvk_points':
+            # Sort by the calculated KvK points expression
+            if compare_scan_id:
+                query += f" ORDER BY ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) * 10 + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0)) * 20 + (COALESCE(g1.dead, 0) - COALESCE(g2.dead, 0)) * 1) {order.upper()}"
+            else:
+                query += f" ORDER BY (COALESCE(g.t4_kills, 0) * 10 + COALESCE(g.t5_kills, 0) * 20 + COALESCE(g.dead, 0) * 1) {order.upper()}"
+        elif sort_by == 't4t5_kills':
+            # Sort by the calculated t4t5_kills expression
+            if compare_scan_id:
+                query += f" ORDER BY ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0))) {order.upper()}"
+            else:
+                query += f" ORDER BY (COALESCE(g.t4_kills, 0) + COALESCE(g.t5_kills, 0)) {order.upper()}"
+        elif sort_by == 'killpoints':
+            if compare_scan_id:
+                query += f" ORDER BY (COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0)) {order.upper()}"
+            else:
+                query += f" ORDER BY {g_alias}.{sort_by} {order.upper()}"
+        else:
+            # Sort by regular database columns
+            query += f" ORDER BY {g_alias}.{sort_by} {order.upper()}"
 
         # Add pagination
         offset = (page - 1) * limit
         query += " LIMIT ? OFFSET ?"
         params.extend([limit, offset])
 
-        import pandas as pd
         df = pd.read_sql_query(query, conn, params=params)
 
-        # Get total count for pagination
-        count_query = """
-            WITH latest_scan AS (
-                SELECT scan_id FROM scans
-                ORDER BY scan_date DESC LIMIT 1
-            )
-            SELECT COUNT(*) as total
-            FROM governor_data g
-            JOIN latest_scan ls ON g.scan_id = ls.scan_id
-            WHERE 1=1
-        """
+        # Calculate goals based on power (power-based targets)
+        # Deaths goal: power * 0.006 (e.g., 100M power = 600,000 deaths)
+        # Killpoints goal: power * 0.5 (e.g., 100M power = 50,000,000 killpoints)
+        if not df.empty:
+            df['death_goal'] = (df['power'] * 0.006).round().astype(int)
+            df['killpoints_goal'] = (df['power'] * 0.5).round().astype(int)
 
-        count_params = []
+        # Get total count for pagination
+        if compare_scan_id:
+            # Count for comparison mode
+            count_query = """
+                SELECT COUNT(*) as total
+                FROM governor_data g1
+                LEFT JOIN governor_data g2 ON g1.governor_id = g2.governor_id AND g2.scan_id = ?
+                WHERE g1.scan_id = ?
+            """
+            count_params = [compare_scan_id, latest_scan_id]
+        else:
+            # Count for absolute mode
+            count_query = """
+                WITH latest_scan AS (
+                    SELECT scan_id FROM scans
+                    ORDER BY scan_date DESC LIMIT 1
+                )
+                SELECT COUNT(*) as total
+                FROM governor_data g
+                JOIN latest_scan ls ON g.scan_id = ls.scan_id
+                WHERE 1=1
+            """
+            count_params = []
+
+        # Add filters to count query
         if alliance:
-            count_query += " AND g.alliance = ?"
+            count_query += f" AND {g_alias}.alliance = ?"
             count_params.append(alliance)
 
         if search:
-            count_query += " AND (g.name LIKE ? OR g.governor_id LIKE ?)"
+            count_query += f" AND ({g_alias}.name LIKE ? OR {g_alias}.governor_id LIKE ?)"
             search_param = f"%{search}%"
             count_params.extend([search_param, search_param])
+
+        # Add power range filters to count query (only in absolute mode)
+        if not compare_scan_id:
+            if power_min is not None:
+                count_query += f" AND {g_alias}.power >= ?"
+                count_params.append(power_min)
+            if power_max is not None:
+                count_query += f" AND {g_alias}.power <= ?"
+                count_params.append(power_max)
+
+        # Add killpoints range filters to count query
+        if killpoints_min is not None:
+            if compare_scan_id:
+                count_query += " AND (COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0)) >= ?"
+            else:
+                count_query += f" AND {g_alias}.killpoints >= ?"
+            count_params.append(killpoints_min)
+        if killpoints_max is not None:
+            if compare_scan_id:
+                count_query += " AND (COALESCE(g1.killpoints, 0) - COALESCE(g2.killpoints, 0)) <= ?"
+            else:
+                count_query += f" AND {g_alias}.killpoints <= ?"
+            count_params.append(killpoints_max)
+
+        # Add T4/T5 kills range filters to count query
+        if t4t5_kills_min is not None:
+            if compare_scan_id:
+                count_query += " AND ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0))) >= ?"
+            else:
+                count_query += f" AND (COALESCE({g_alias}.t4_kills, 0) + COALESCE({g_alias}.t5_kills, 0)) >= ?"
+            count_params.append(t4t5_kills_min)
+        if t4t5_kills_max is not None:
+            if compare_scan_id:
+                count_query += " AND ((COALESCE(g1.t4_kills, 0) - COALESCE(g2.t4_kills, 0)) + (COALESCE(g1.t5_kills, 0) - COALESCE(g2.t5_kills, 0))) <= ?"
+            else:
+                count_query += f" AND (COALESCE({g_alias}.t4_kills, 0) + COALESCE({g_alias}.t5_kills, 0)) <= ?"
+            count_params.append(t4t5_kills_max)
 
         count_df = pd.read_sql_query(count_query, conn, params=count_params)
         total = int(count_df.iloc[0]['total'])
 
-        return {
+        # Get war metadata if in comparison mode
+        war_metadata = None
+        if compare_scan_id:
+            scan_info_query = """
+                SELECT scan_id, scan_date, scan_name, war_title
+                FROM scans
+                WHERE scan_id IN (?, ?)
+                ORDER BY scan_date DESC
+            """
+            scan_info_df = pd.read_sql_query(scan_info_query, conn, params=(latest_scan_id, compare_scan_id))
+            if len(scan_info_df) >= 2:
+                scan_1 = scan_info_df.iloc[0].to_dict()
+                scan_2 = scan_info_df.iloc[1].to_dict()
+                war_metadata = {
+                    "scan_1": scan_1,
+                    "scan_2": scan_2,
+                    "war_title": scan_1.get('war_title') or scan_2.get('war_title'),
+                }
+
+        response = {
             "data": df.to_dict('records'),
             "pagination": {
                 "page": page,
@@ -399,6 +693,11 @@ async def get_governors(
                 "pages": (total + limit - 1) // limit
             }
         }
+
+        if war_metadata:
+            response["war_metadata"] = war_metadata
+
+        return response
     except Exception as e:
         logger.error(f"Error getting governors: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -438,6 +737,64 @@ async def get_governor_history(
     except Exception as e:
         logger.error(f"Error getting governor history for {governor_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.put("/api/scans/{scan_id}/war-title")
+async def update_war_title(scan_id: str, war_title: str = Query(..., description="War title to set for this scan")):
+    """Update the war title for a specific scan"""
+    try:
+        conn = db.pool.get_connection()
+        import pandas as pd
+
+        # Check if scan exists
+        check_query = "SELECT scan_id FROM scans WHERE scan_id = ?"
+        check_df = pd.read_sql_query(check_query, conn, params=(scan_id,))
+        if check_df.empty:
+            raise HTTPException(status_code=404, detail="Scan not found")
+
+        # Update war title
+        update_query = "UPDATE scans SET war_title = ? WHERE scan_id = ?"
+        conn.execute(update_query, (war_title, scan_id))
+        conn.commit()
+
+        # Invalidate cache
+        db._cache.invalidate()
+
+        return {"success": True, "scan_id": scan_id, "war_title": war_title}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating war title for scan {scan_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+@app.get("/api/wars/list")
+async def get_wars_list():
+    """Get list of all wars (distinct war titles with their date ranges)"""
+    try:
+        conn = db.pool.get_connection()
+        import pandas as pd
+
+        query = """
+            SELECT
+                war_title,
+                MIN(scan_date) as start_date,
+                MAX(scan_date) as end_date,
+                COUNT(*) as scan_count
+            FROM scans
+            WHERE war_title IS NOT NULL AND war_title != ''
+            GROUP BY war_title
+            ORDER BY MAX(scan_date) DESC
+        """
+        df = pd.read_sql_query(query, conn)
+        return df.to_dict('records')
+    except Exception as e:
+        logger.error(f"Error getting wars list: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if 'conn' in locals():
+            conn.close()
 
 @app.get("/api/alliances", response_model=List[AllianceStats])
 async def get_alliances():

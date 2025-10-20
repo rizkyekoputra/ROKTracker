@@ -24,6 +24,9 @@ export interface Governor {
   helps?: number;
   rss_gathered?: number;
   rss_assistance?: number;
+  kvk_points?: number;  // KvK Points: (T4*10 + T5*20 + Deaths*1)
+  death_goal?: number;  // Individual death goal based on power
+  killpoints_goal?: number;  // Individual killpoints goal based on power
 }
 
 export interface DashboardSummary {
@@ -59,6 +62,7 @@ export interface Scan {
   scan_date: string;
   scan_name: string;
   total_governors: number;
+  war_title?: string;
 }
 
 export interface ScanComparisonSummary {
@@ -142,6 +146,19 @@ export interface ScanDiffSummary {
   total_killpoints_change: number;
 }
 
+export interface WarMetadata {
+  scan_1: Scan;
+  scan_2: Scan;
+  war_title?: string;
+}
+
+export interface War {
+  war_title: string;
+  start_date: string;
+  end_date: string;
+  scan_count: number;
+}
+
 export interface GovernorsResponse {
   data: Governor[];
   pagination: {
@@ -150,6 +167,7 @@ export interface GovernorsResponse {
     total: number;
     pages: number;
   };
+  war_metadata?: WarMetadata;
 }
 
 // API Functions
@@ -187,6 +205,16 @@ export const apiService = {
     order?: string;
     alliance?: string;
     search?: string;
+    power_min?: number;
+    power_max?: number;
+    killpoints_min?: number;
+    killpoints_max?: number;
+    t4t5_kills_min?: number;
+    t4t5_kills_max?: number;
+    compare_scan_id?: string;  // Scan ID to compare against for war gains
+    war_title?: string;  // Filter by war title
+    base_scan_id?: string;  // Base scan ID (older) for manual comparison
+    current_scan_id?: string;  // Current scan ID (newer) for manual comparison
   }): Promise<GovernorsResponse> {
     const response = await api.get<GovernorsResponse>('/api/governors', {
       params,
@@ -246,6 +274,19 @@ export const apiService = {
         scan_id_2: scanId2,
       },
     });
+    return response.data;
+  },
+
+  // War management
+  async updateWarTitle(scanId: string, warTitle: string): Promise<{ success: boolean; scan_id: string; war_title: string }> {
+    const response = await api.put(`/api/scans/${scanId}/war-title`, null, {
+      params: { war_title: warTitle },
+    });
+    return response.data;
+  },
+
+  async getWarsList(): Promise<War[]> {
+    const response = await api.get<War[]>('/api/wars/list');
     return response.data;
   },
 };

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiService } from '../services/api';
 import { formatNumber, formatDate } from '../utils/format';
-import { ArrowUp, ArrowDown, Users, TrendingUp, TrendingDown, UserPlus, UserMinus, Shuffle } from 'lucide-react';
+import { ArrowUp, ArrowDown, Users, TrendingUp, TrendingDown, UserPlus, UserMinus, Shuffle, Download } from 'lucide-react';
+import { downloadCSV, prepareComparisonForExport } from '../utils/export';
 
 export default function ScanComparison() {
   const [selectedScan1, setSelectedScan1] = useState<string>('');
@@ -24,6 +25,40 @@ export default function ScanComparison() {
     enabled: true,
     retry: false, // Don't retry if there aren't enough scans
   });
+
+  const handleExportComparison = () => {
+    if (!comparison) return;
+    const exportData = prepareComparisonForExport(comparison);
+    const timestamp = new Date().toISOString().split('T')[0];
+
+    // Export summary
+    downloadCSV([exportData.summary], `scan-comparison-summary-${timestamp}`);
+
+    // Export top gainers
+    if (exportData.top_power_gainers.length > 0) {
+      downloadCSV(exportData.top_power_gainers, `scan-comparison-top-power-gainers-${timestamp}`);
+    }
+
+    // Export top losers
+    if (exportData.top_power_losers.length > 0) {
+      downloadCSV(exportData.top_power_losers, `scan-comparison-top-power-losers-${timestamp}`);
+    }
+
+    // Export new governors
+    if (exportData.new_governors.length > 0) {
+      downloadCSV(exportData.new_governors, `scan-comparison-new-governors-${timestamp}`);
+    }
+
+    // Export departed governors
+    if (exportData.departed_governors.length > 0) {
+      downloadCSV(exportData.departed_governors, `scan-comparison-departed-governors-${timestamp}`);
+    }
+
+    // Export alliance changes if any
+    if (exportData.alliance_changes && exportData.alliance_changes.length > 0) {
+      downloadCSV(exportData.alliance_changes, `scan-comparison-alliance-changes-${timestamp}`);
+    }
+  };
 
   const ChangeIndicator = ({ value, percent }: { value: number; percent?: number }) => {
     const isPositive = value > 0;
@@ -98,11 +133,23 @@ export default function ScanComparison() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold">Scan Comparison</h1>
-        <p className="text-base-content/60 mt-1">
-          Compare kingdom scans to track changes over time
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Scan Comparison</h1>
+          <p className="text-base-content/60 mt-1">
+            Compare kingdom scans to track changes over time
+          </p>
+        </div>
+
+        {/* Export Button */}
+        <button
+          onClick={handleExportComparison}
+          className="btn btn-primary gap-2"
+          disabled={!comparison}
+        >
+          <Download className="w-5 h-5" />
+          Export All Results
+        </button>
       </div>
 
       {/* Scan Selectors */}

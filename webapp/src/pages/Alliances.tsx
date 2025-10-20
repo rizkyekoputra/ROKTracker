@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiService } from '../services/api';
-import { Shield, Users, TrendingUp, Search } from 'lucide-react';
+import { Shield, Users, TrendingUp, Search, Download, FileDown } from 'lucide-react';
 import { formatLargeNumber } from '../utils/format';
+import { downloadCSV, downloadJSON, prepareAlliancesForExport } from '../utils/export';
 
 export default function Alliances() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -12,6 +13,19 @@ export default function Alliances() {
     queryFn: apiService.getAlliances,
     refetchInterval: 30000,
   });
+
+  const handleExportCSV = () => {
+    if (!alliances || alliances.length === 0) return;
+    const exportData = prepareAlliancesForExport(alliances);
+    const timestamp = new Date().toISOString().split('T')[0];
+    downloadCSV(exportData, `alliances-${timestamp}`);
+  };
+
+  const handleExportJSON = () => {
+    if (!alliances || alliances.length === 0) return;
+    const timestamp = new Date().toISOString().split('T')[0];
+    downloadJSON(alliances, `alliances-${timestamp}`);
+  };
 
   if (isLoading) {
     return (
@@ -39,11 +53,35 @@ export default function Alliances() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold">Alliances</h1>
-        <p className="text-base-content/60 mt-1">
-          Alliance rankings and statistics from the latest scan
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Alliances</h1>
+          <p className="text-base-content/60 mt-1">
+            Alliance rankings and statistics from the latest scan
+          </p>
+        </div>
+
+        {/* Export Buttons */}
+        <div className="dropdown dropdown-end">
+          <label tabIndex={0} className="btn btn-primary gap-2">
+            <Download className="w-5 h-5" />
+            Export
+          </label>
+          <ul tabIndex={0} className="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52 mt-2">
+            <li>
+              <button onClick={handleExportCSV} className="flex items-center gap-2">
+                <FileDown className="w-4 h-4" />
+                Export as CSV
+              </button>
+            </li>
+            <li>
+              <button onClick={handleExportJSON} className="flex items-center gap-2">
+                <FileDown className="w-4 h-4" />
+                Export as JSON
+              </button>
+            </li>
+          </ul>
+        </div>
       </div>
 
       {/* Summary Stats */}

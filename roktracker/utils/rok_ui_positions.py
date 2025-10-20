@@ -2,7 +2,7 @@
 ocr_regions = {
     # first screen
     "more_info": (178, 788, 137, 29),
-    "gov_id": (721, 177, 260, 38),
+    "gov_id": (721, 177, 105, 38),
     "power": (876, 321, 218, 38),
     "killpoints": (1185, 313, 216, 38),
     "alliance_name": (586, 321, 279, 38),

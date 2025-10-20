@@ -164,7 +164,8 @@ class HistoricalDatabase:
                         scan_id TEXT PRIMARY KEY,
                         scan_date TIMESTAMP,
                         scan_name TEXT,
-                        total_governors INTEGER
+                        total_governors INTEGER,
+                        war_title TEXT
                     )
                 """)
                 
@@ -195,6 +196,13 @@ class HistoricalDatabase:
                     )
                 """)
                 
+                # Migration: Add war_title column if it doesn't exist
+                try:
+                    conn.execute("SELECT war_title FROM scans LIMIT 1")
+                except sqlite3.OperationalError:
+                    conn.execute("ALTER TABLE scans ADD COLUMN war_title TEXT")
+                    logger.info("Added war_title column to scans table")
+
                 # Create optimized indexes for common queries
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_date ON scans(scan_date)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_governor_scan ON governor_data(scan_id, governor_id)")
