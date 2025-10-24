@@ -13,7 +13,7 @@ export interface GovernorKvKData {
 /**
  * Calculate KvK Points for a governor based on the configured formula
  *
- * Formula: KvK Points = (T4_Kills × t4Weight) + (T5_Kills × t5Weight) + (Deaths × deathWeight)
+ * Formula: Total Points = (T5_Kills × t5Weight) + (T4_Kills × t4Weight) + (Deaths × deathWeight)
  *
  * @param governor - Governor data containing t4_kills, t5_kills, and deads
  * @returns Calculated KvK points (0 if calculation is disabled or data is missing)

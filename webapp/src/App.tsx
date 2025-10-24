@@ -2,7 +2,7 @@ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import Layout from './components/Layout/Layout';
 import Dashboard from './pages/Dashboard';
-import Governors from './pages/Governors';
+import KvKStats from './pages/KvKStats';
 import GovernorProfile from './pages/GovernorProfile';
 import Alliances from './pages/Alliances';
 import Trends from './pages/Trends';
@@ -47,7 +47,7 @@ function App() {
       <Layout theme={theme} toggleTheme={toggleTheme}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
-          <Route path="/governors" element={<Governors />} />
+          <Route path="/governors" element={<KvKStats />} />
           <Route path="/governors/:id" element={<GovernorProfile />} />
           <Route path="/alliances" element={<Alliances />} />
           <Route path="/trends" element={<Trends />} />

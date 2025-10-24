@@ -448,6 +448,8 @@ async def get_governors(
                 else:
                     compare_scan_id = prev_df.iloc[1]['scan_id']
 
+            query: str = ""
+            params: list[str | int] = []
             if compare_scan_id:
                 # Build comparison query with LEFT JOIN to handle governors only in latest scan
                 query = """
@@ -667,14 +669,14 @@ async def get_governors(
 
         # Get war metadata if in comparison mode
         war_metadata = None
-        if compare_scan_id:
+        if compare_scan_id is not None:
             scan_info_query = """
                 SELECT scan_id, scan_date, scan_name, war_title
                 FROM scans
                 WHERE scan_id IN (?, ?)
                 ORDER BY scan_date DESC
             """
-            scan_info_df = pd.read_sql_query(scan_info_query, conn, params=(latest_scan_id, compare_scan_id))
+            scan_info_df = pd.read_sql_query(scan_info_query, conn, params=[latest_scan_id, compare_scan_id])  # type: ignore
             if len(scan_info_df) >= 2:
                 scan_1 = scan_info_df.iloc[0].to_dict()
                 scan_2 = scan_info_df.iloc[1].to_dict()
@@ -905,11 +907,16 @@ async def serve_frontend(full_path: str):
 
 if __name__ == "__main__":
     # Run the server
-    logger.info("Starting RokTracker Web Dashboard Backend on http://localhost:8080")
+    import os
+    # Railway assigns the PORT environment variable
+    port = int(os.getenv("PORT", 8080))
+    host = "0.0.0.0"
+
+    logger.info(f"Starting RokTracker Web Dashboard Backend on {host}:{port}")
     uvicorn.run(
         "webserver:app",
-        host="0.0.0.0",
-        port=8080,
-        reload=True,  # Auto-reload on code changes (development only)
+        host=host,
+        port=port,
+        reload=False,  # Disable reload in production
         log_level="info"
     )

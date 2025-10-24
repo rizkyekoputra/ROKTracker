@@ -3,7 +3,7 @@
  *
  * This file contains the formula weights for calculating KvK (Kingdom vs Kingdom) Points.
  *
- * Formula: KvK Points = (T4_Kills × t4Weight) + (T5_Kills × t5Weight) + (Deaths × deathWeight)
+ * Formula: Total Points = (T5_Kills × t5Weight) + (T4_Kills × t4Weight) + (Deaths × deathWeight)
  *
  * Edit the weights below to customize the point calculation:
  * - t4Weight: Points awarded per T4 kill
@@ -32,12 +32,12 @@ export interface KvKPointsConfig {
  * EDIT THESE VALUES to customize the point calculation:
  */
 export const defaultKvKConfig: KvKPointsConfig = {
-  t4Weight: 10,        // 10 points per T4 kill
-  t5Weight: 20,        // 20 points per T5 kill
-  deathWeight: 1,      // 1 point per death
+  t4Weight: 4,         // 4 points per T4 kill
+  t5Weight: 10,        // 10 points per T5 kill
+  deathWeight: 20,     // 20 points per death
   enabled: true,
-  displayName: 'KvK Points',
-  formulaDescription: 'KvK Points = (T4 Kills × 10) + (T5 Kills × 20) + (Deaths × 1)',
+  displayName: 'Total Points',
+  formulaDescription: 'Total Points = (T5 Kills × 10) + (T4 Kills × 4) + (Deaths × 20)',
 };
 
 /**

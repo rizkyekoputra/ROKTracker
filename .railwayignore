@@ -1,0 +1,26 @@
+# Ignore build and dependency files that shouldn't be deployed
+__pycache__
+*.pyc
+.venv
+venv
+node_modules
+dist
+build
+*.egg-info
+.pytest_cache
+.git
+.gitignore
+.github
+.vscode
+deps
+images
+*.spec
+*.log
+*.db
+requirements_win*.txt
+alliance_scanner*
+honor_scanner*
+kingdom_scanner*
+seed_scanner*
+dummy_root.py
+import_*.py
