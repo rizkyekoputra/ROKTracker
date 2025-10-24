@@ -7,7 +7,7 @@ WORKDIR /app/webapp
 
 # Copy only package files first for better caching
 COPY webapp/package*.json ./
-RUN npm install --production
+RUN npm install
 
 # Copy frontend source and build
 COPY webapp .
