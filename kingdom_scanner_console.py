@@ -24,6 +24,7 @@ from roktracker.kingdom.governor_printer import print_gov_state
 from roktracker.kingdom.scanner import KingdomScanner
 from roktracker.utils.adb import *
 from roktracker.utils.console import console
+from roktracker.utils.file_manager import load_config
 from roktracker.utils.general import *
 from roktracker.utils.ocr import get_supported_langs
 from roktracker.utils.validator import sanitize_scanname, validate_installation
@@ -65,18 +66,18 @@ DEFAULT_SCAN_OPTIONS = {
 def load_scan_configuration(config: dict) -> dict:
     """Load and validate scan configuration from user input."""
     scan_config = {}
-    
+
     scan_config['bluestacks_name'] = questionary.text(
         message="Name of your bluestacks instance:",
         default=config["general"]["bluestacks"]["name"]
     ).unsafe_ask()
-    
+
     scan_config['port'] = int(questionary.text(
         f"Adb port of device (detected {get_bluestacks_port(scan_config['bluestacks_name'], config)}):",
         default=str(get_bluestacks_port(scan_config['bluestacks_name'], config)),
         validate=lambda port: is_string_int(port)
     ).unsafe_ask())
-    
+
     scan_config['kingdom'] = questionary.text(
         message="Kingdom name (used for file name):",
         default=config["scan"]["kingdom_name"]
@@ -120,7 +121,7 @@ def load_scan_configuration(config: dict) -> dict:
 def get_scan_options(scan_mode: str) -> dict:
     """Get scan options based on selected mode."""
     base_options = DEFAULT_SCAN_OPTIONS.copy()
-    
+
     scan_presets = {
         "full": dict.fromkeys(base_options.keys(), True),
         "seed": {**base_options, **{
@@ -128,7 +129,7 @@ def get_scan_options(scan_mode: str) -> dict:
             "Killpoints": True, "Alliance": True
         }},
     }
-    
+
     return scan_presets.get(scan_mode, base_options)
 
 def safe_scan_execution(kingdom_scanner: KingdomScanner, **scan_params) -> None:
@@ -156,7 +157,7 @@ def validate_numeric_input(prompt: str, default: str, min_value: float = 0.0, ma
             return True
         except ValueError:
             return False
-    
+
     return float(questionary.text(
         message=prompt,
         default=default,
